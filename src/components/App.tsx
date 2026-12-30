@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { startSyncWorker } from "@/offline/sync-worker";
+import { startInstallListener } from "@/pwa/install";
 import { CheckDraw, Scene } from "./art";
 import { AccountPanel } from "./AccountPanel";
 import { QuotaNotice } from "./QuotaBadge";
@@ -12,6 +13,7 @@ import { Converter } from "./Converter";
 import { Dashboard } from "./Dashboard";
 import { ExpenseForm } from "./ExpenseForm";
 import { History } from "./History";
+import { InstallPanel } from "./InstallPanel";
 import { StatusBar } from "./StatusBar";
 import { SyncPanel } from "./SyncPanel";
 
@@ -29,6 +31,7 @@ export function App() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => startSyncWorker(), []);
+  useEffect(() => startInstallListener(), []);
 
   return (
     <div className="relative mx-auto min-h-dvh max-w-md pb-24">
@@ -62,6 +65,7 @@ export function App() {
             <BudgetsPanel />
             <BackupPanel />
             <SyncPanel />
+            <InstallPanel />
           </div>
         )}
       </main>

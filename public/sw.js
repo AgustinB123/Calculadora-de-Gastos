@@ -7,7 +7,7 @@
  *  - Assets inmutables (/_next/static, /icons, manifest): cache-first.
  * Para invalidar todo el caché, subir CACHE_VERSION.
  */
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const CACHE = `gastos-${CACHE_VERSION}`;
 const PRECACHE = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
@@ -36,8 +36,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          // Solo se cachean HTML 200 (no errores 4xx/5xx ni redirecciones) para no servir páginas rotas offline.
+          if (response.ok && !response.redirected) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((hit) => hit || caches.match("/"))),
