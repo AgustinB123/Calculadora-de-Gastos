@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSession } from "@/offline/hooks";
 import { startSyncWorker } from "@/offline/sync-worker";
 import { startInstallListener } from "@/pwa/install";
 import { CheckDraw, Scene } from "./art";
@@ -26,12 +27,38 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
+function AuthGate({ checking, offline }: { checking: boolean; offline: boolean }) {
+  return (
+    <div className="relative mx-auto min-h-dvh max-w-md p-4">
+      <Scene />
+      <div className="relative z-[1] space-y-4 pt-10">
+        <h1 className="font-display text-2xl font-semibold">Calculadora de Gastos</h1>
+        {checking ? (
+          <p role="status" className="text-sm text-muted">Verificando sesión…</p>
+        ) : (
+          <>
+            <p className="text-sm text-muted">Iniciá sesión o creá tu cuenta para ver y cargar tus gastos. Tus datos quedan aislados de los de otras personas.</p>
+            {offline && <p role="status" className="rounded-xl bg-warn-bg px-3 py-2 text-sm text-yellow">Sin conexión: para iniciar sesión necesitás internet.</p>}
+            <AccountPanel />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<Tab>("add");
   const [saved, setSaved] = useState(false);
 
+  const session = useSession();
+
   useEffect(() => startSyncWorker(), []);
   useEffect(() => startInstallListener(), []);
+
+  // Sin sesión no se muestra ninguna cuenta ni consumo: los datos locales quedan guardados pero ocultos hasta entrar.
+  const hasAccount = session.status === "user" || (session.status === "offline" && session.email !== null);
+  if (!hasAccount) return <AuthGate checking={session.status === "unknown"} offline={session.status === "offline"} />;
 
   return (
     <div className="relative mx-auto min-h-dvh max-w-md pb-24">

@@ -85,3 +85,24 @@ export type OpResult = z.infer<typeof opResultSchema>;
 export const quotaSchema = z.object({ used: z.number().int().nonnegative(), limit: z.number().int().positive().nullable() });
 export const syncResponseSchema = z.object({ results: z.array(opResultSchema), quota: quotaSchema.optional(), serverTime: z.string() });
 export type SyncResponse = z.infer<typeof syncResponseSchema>;
+
+// ---------- Pull (GET /api/sync) ----------
+
+/**
+ * Descarga de los datos del usuario. Cada fila usa el mismo formato que su operación de subida (`*Payload`).
+ * Las filas se validan una por una en el cliente (una fila rara no debe impedir recuperar el resto), por eso aquí son `unknown`.
+ * Incluye tombstones (`deletedAt != null`) para que un borrado hecho en otro dispositivo también llegue.
+ */
+export const pullResponseSchema = z.object({
+  categories: z.array(z.unknown()),
+  subcategories: z.array(z.unknown()),
+  expenses: z.array(z.unknown()),
+  fxRates: z.array(z.unknown()),
+  budgets: z.array(z.unknown()),
+  /** Hay más gastos: repetir con `since=nextSince`. */
+  hasMore: z.boolean(),
+  nextSince: z.string().nullable(),
+  quota: quotaSchema,
+  serverTime: z.string(),
+});
+export type PullResponse = z.infer<typeof pullResponseSchema>;

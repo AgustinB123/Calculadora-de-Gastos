@@ -1,6 +1,7 @@
 import { getLocalDb } from "./db";
 import { setQuotaState } from "./quota";
 import { getSession, refreshSession, subscribeSession } from "./session";
+import { pullOnce, type PullReport } from "./pull";
 import { syncOnce, type SyncReport } from "./sync-engine";
 
 const POLL_MS = 30_000;
@@ -12,8 +13,11 @@ export interface SyncUiState {
   running: boolean;
   report: SyncReport | null;
   finishedAt: string | null;
+  /** Descarga desde la nube (pull). */
+  pulling: boolean;
+  pullReport: PullReport | null;
 }
-let state: SyncUiState = { running: false, report: null, finishedAt: null };
+let state: SyncUiState = { running: false, report: null, finishedAt: null, pulling: false, pullReport: null };
 const listeners = new Set<() => void>();
 const setState = (next: SyncUiState) => {
   state = next;
@@ -46,13 +50,43 @@ export function triggerSync(): Promise<SyncReport> {
       // 401: la sesión venció o se cerró en otro lado; se consulta para que la UI pida iniciar sesión.
       if (report.outcome === "auth") void refreshSession();
       if (report.quota) setQuotaState(report.quota);
-      setState({ running: false, report, finishedAt: new Date().toISOString() });
+      setState({ ...state, running: false, report, finishedAt: new Date().toISOString() });
       return report;
     })
     .finally(() => {
       inflight = null;
     });
   return inflight;
+}
+
+const NO_SESSION: PullReport = { outcome: "auth", added: 0, updated: 0 };
+let pullInflight: Promise<PullReport> | null = null;
+let lastPullAt = 0;
+const REPULL_AFTER_MS = 2 * 60_000;
+
+/**
+ * Trae de la nube (Neon) los datos de la cuenta con sesión activa y los mezcla en IndexedDB.
+ * Primero envía lo pendiente, para que lo recién creado offline no compita con la copia del servidor.
+ */
+export function triggerPull(): Promise<PullReport> {
+  if (pullInflight) return pullInflight;
+  const session = getSession();
+  if (session.status !== "user") return Promise.resolve(NO_SESSION);
+  setState({ ...state, pulling: true });
+  pullInflight = triggerSync()
+    .then(() => exclusive(() => pullOnce(getLocalDb(), { email: session.email }), { outcome: "done", added: 0, updated: 0 }))
+    .catch((): PullReport => ({ outcome: "server_error", added: 0, updated: 0 }))
+    .then((report) => {
+      if (report.outcome === "auth") void refreshSession();
+      if (report.quota) setQuotaState(report.quota);
+      if (report.outcome === "done") lastPullAt = Date.now();
+      setState({ ...state, pulling: false, pullReport: report });
+      return report;
+    })
+    .finally(() => {
+      pullInflight = null;
+    });
+  return pullInflight;
 }
 
 /**
@@ -70,14 +104,20 @@ export function startSyncWorker(): () => void {
   let lastStatus = getSession().status;
   const unsubscribeSession = subscribeSession(() => {
     const { status } = getSession();
-    if (status === "user" && lastStatus !== "user") void triggerSync(); // recién inició sesión: enviar lo acumulado
+    // Recién inició sesión (o abrió la app con sesión activa): enviar lo acumulado y traer todo de la nube.
+    if (status === "user" && lastStatus !== "user") void triggerPull();
     lastStatus = status;
   });
   const schedule = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(run, DEBOUNCE_MS);
   };
-  const onVisible = () => document.visibilityState === "visible" && run();
+  const onVisible = () => {
+    if (document.visibilityState !== "visible") return;
+    run();
+    // Cambios hechos desde otro dispositivo mientras esta pestaña estaba en segundo plano.
+    if (getSession().status === "user" && Date.now() - lastPullAt > REPULL_AFTER_MS) void triggerPull();
+  };
 
   db.sync_queue.hook("creating", schedule);
   window.addEventListener("online", run);

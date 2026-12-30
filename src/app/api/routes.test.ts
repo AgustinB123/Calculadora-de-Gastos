@@ -9,7 +9,7 @@ const { POST: register } = await import("./auth/register/route");
 const { POST: login } = await import("./auth/login/route");
 const { POST: logout } = await import("./auth/logout/route");
 const { GET: me } = await import("./auth/me/route");
-const { POST: sync } = await import("./sync/route");
+const { POST: sync, GET: pull } = await import("./sync/route");
 
 const HOST = "gastos.example.com";
 const ORIGIN = `https://${HOST}`;
@@ -260,5 +260,66 @@ describe("cupo de gastos por usuario (POST /api/sync)", () => {
     expect(more.results.map((r) => r.status)).toEqual(Array(5).fill("applied"));
     expect(more.quota).toEqual({ used: 205, limit: null });
     expect(await (await call(me, "/api/auth/me", { method: "GET", cookie })).json()).toEqual({ user: { email: OWNER }, quota: { used: 205, limit: null } });
+  });
+});
+
+describe("descarga de datos (GET /api/sync)", () => {
+  const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const ops = (base: number, label: string) => [
+    catOp(ID(base), ID(base + 1), `Cat ${label}`),
+    {
+      opId: ID(base + 2), operation: "create", entity: "expense", entityId: ID(base + 3), createdAt: T,
+      payload: { id: ID(base + 3), description: `Gasto ${label}`, categoryId: ID(base), subcategoryId: null, currency: "ARS", amount: 10, fxToBaseSnapshot: 1, baseAmountSnapshot: 10, spentAt: T, createdAt: T, updatedAt: T, deletedAt: null },
+    },
+    { opId: ID(base + 4), operation: "create", entity: "budget", entityId: "global", createdAt: T, payload: { scope: "global", monthlyLimit: 1000, updatedAt: T, deletedAt: null } },
+  ];
+  const get = (cookie?: string, query = "") => call(pull, `/api/sync${query}`, { method: "GET", ...(cookie ? { cookie } : {}) });
+
+  it("sin sesión responde 401 y no expone ningún dato", async () => {
+    const a = cookieOf(await signup("a@x.com"));
+    expect((await call(sync, "/api/sync", { cookie: a, body: { ops: ops(100, "A") } })).status).toBe(200);
+
+    const anon = await get();
+    expect(anon.status).toBe(401);
+    expect(await anon.json()).toEqual({ error: "unauthorized" });
+    const bogus = await get("__Host-gs_session=" + "x".repeat(43));
+    expect(bogus.status).toBe(401);
+    expect(bogus.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("cada usuario descarga solo lo suyo (y nada del otro)", async () => {
+    const a = cookieOf(await signup("a@x.com"));
+    const b = cookieOf(await signup("b@x.com"));
+    await call(sync, "/api/sync", { cookie: a, body: { ops: ops(100, "A") } });
+    await call(sync, "/api/sync", { cookie: b, body: { ops: ops(200, "B") } });
+
+    const gotA = await (await get(a)).json();
+    expect(gotA.categories.map((c: { name: string }) => c.name)).toEqual(["Cat A"]);
+    expect(gotA.expenses.map((e: { description: string }) => e.description)).toEqual(["Gasto A"]);
+    expect(gotA.budgets).toHaveLength(1);
+    expect(gotA.quota).toEqual({ used: 1, limit: 200 });
+    const gotB = await (await get(b)).json();
+    expect(gotB.expenses.map((e: { description: string }) => e.description)).toEqual(["Gasto B"]);
+    expect(JSON.stringify(gotA)).not.toContain("Gasto B");
+    expect(JSON.stringify(gotB)).not.toContain("Gasto A");
+  });
+
+  it("incluye tombstones, respeta ?since= y rechaza un since inválido", async () => {
+    const a = cookieOf(await signup("a@x.com"));
+    const old = ops(100, "A");
+    const del = {
+      opId: ID(300), operation: "delete", entity: "expense", entityId: ID(103), createdAt: "2026-03-01T00:00:00.000Z",
+      payload: { ...(old[1] as { payload: object }).payload, updatedAt: "2026-03-01T00:00:00.000Z", deletedAt: "2026-03-01T00:00:00.000Z" },
+    };
+    await call(sync, "/api/sync", { cookie: a, body: { ops: [...old, del] } });
+
+    const full = await (await get(a)).json();
+    expect(full.expenses[0]).toMatchObject({ id: ID(103), deletedAt: "2026-03-01T00:00:00.000Z" });
+    expect(full.hasMore).toBe(false);
+
+    const recent = await (await get(a, "?since=2026-02-01T00:00:00.000Z")).json();
+    expect(recent.expenses).toHaveLength(1);
+    expect(recent.categories).toHaveLength(0);
+    expect((await get(a, "?since=ayer")).status).toBe(400);
   });
 });

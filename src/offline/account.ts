@@ -24,3 +24,8 @@ export function ownerConflict(email: string): string | null {
   const owner = getOwner();
   return owner && owner !== email.toLowerCase() ? owner : null;
 }
+
+/** ¿Hay cambios locales que el servidor todavía no confirmó? (cola con pendientes o con error) */
+export async function hasUnsyncedChanges(db: GastosDB = getLocalDb()): Promise<boolean> {
+  return (await db.sync_queue.where("syncStatus").anyOf("pending", "error").count()) > 0;
+}

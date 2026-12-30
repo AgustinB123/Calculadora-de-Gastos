@@ -1,6 +1,6 @@
 import { setQuotaState } from "./quota";
 import { quotaSchema } from "@/sync/protocol";
-import { clearOwner, getOwner, ownerConflict, setOwner } from "./account";
+import { clearOwner, getOwner, hasUnsyncedChanges, ownerConflict, setOwner, wipeLocalData } from "./account";
 
 /** Estado de la sesión del servidor. `offline` = no se pudo consultar (se asume la cuenta recordada, la app local sigue andando). */
 export type SessionState =
@@ -51,7 +51,8 @@ export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<S
 }
 
 export type AuthMode = "login" | "register";
-export type AuthResult = { ok: true; claimedLegacy: boolean } | { ok: false; message: string };
+/** `conflict`: correo de la otra cuenta cuyos datos siguen en este dispositivo (con cambios sin enviar). */
+export type AuthResult = { ok: true; claimedLegacy: boolean } | { ok: false; message: string; conflict?: string };
 
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "Correo o contraseña incorrectos.",
@@ -76,15 +77,20 @@ export async function authenticate(mode: AuthMode, email: string, password: stri
   if (!response.ok || !body.user) {
     return { ok: false, message: MESSAGES[body.error ?? ""] ?? "No se pudo completar la operación. Probá de nuevo." };
   }
-  // Datos locales de otra cuenta: se cierra la sesión recién abierta y no se sincroniza nada.
+  // Datos locales de otra cuenta. Si todo ya está en el servidor, se borran y se bajan los de esta cuenta;
+  // si hay cambios sin enviar, no se pierde nada: se cierra la sesión recién abierta y se pide decidir.
   const conflict = ownerConflict(body.user.email);
   if (conflict) {
-    await post("/api/auth/logout").catch(() => undefined);
-    set({ status: "anonymous" });
-    return {
-      ok: false,
-      message: `Este dispositivo tiene datos de otra cuenta (${conflict}). Cerrá esa sesión borrando los datos locales antes de entrar con otra cuenta.`,
-    };
+    if (await hasUnsyncedChanges().catch(() => true)) {
+      await post("/api/auth/logout").catch(() => undefined);
+      set({ status: "anonymous" });
+      return {
+        ok: false,
+        conflict,
+        message: `Este dispositivo tiene cambios sin sincronizar de otra cuenta (${conflict}). Volvé a entrar con esa cuenta para sincronizarlos o borrá los datos de este dispositivo.`,
+      };
+    }
+    await wipeLocalData();
   }
   setOwner(body.user.email);
   set({ status: "user", email: body.user.email });

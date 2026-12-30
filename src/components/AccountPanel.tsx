@@ -15,11 +15,13 @@ export function AccountPanel() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [conflict, setConflict] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMessage(null);
+    setConflict(null);
     const result = await authenticate(mode, email, password);
     setBusy(false);
     if (result.ok) {
@@ -27,9 +29,12 @@ export function AccountPanel() {
       setMode("login"); // si luego cierra sesión, el formulario vuelve a "Iniciar sesión"
       setMessage({
         kind: "ok",
-        text: result.claimedLegacy ? "Cuenta creada. Se asociaron a tu cuenta los datos que ya estaban en el servidor." : "Sesión iniciada. Se sincronizan tus cambios.",
+        text: result.claimedLegacy ? "Cuenta creada. Se asociaron a tu cuenta los datos que ya estaban en el servidor." : "Sesión iniciada. Se traen tus gastos desde la nube.",
       });
-    } else setMessage({ kind: "error", text: result.message });
+    } else {
+      setMessage({ kind: "error", text: result.message });
+      setConflict(result.conflict ?? null);
+    }
   }
 
   if (session.status === "user" || (session.status === "offline" && session.email)) {
@@ -45,7 +50,7 @@ export function AccountPanel() {
         </div>
         {confirmWipe && (
           <div className="mt-3 rounded-lg border border-bad/40 bg-bad-bg p-3 text-sm text-bad" role="alertdialog" aria-label="Confirmar borrado de datos locales">
-            Se borran los gastos de <strong>este dispositivo</strong>. Lo que ya se sincronizó sigue en tu cuenta; lo pendiente de enviar se pierde.
+            Se borran los gastos de <strong>este dispositivo</strong>. Lo que ya se sincronizó sigue en tu cuenta y vuelve al entrar; lo pendiente de enviar se pierde.
             <div className="mt-2 flex gap-2">
               <button
                 className={ghostBtn}
@@ -106,6 +111,15 @@ export function AccountPanel() {
         <p className={`mt-3 text-sm ${message.kind === "error" ? "text-bad" : "text-ok"}`} role="status">
           {message.text}
         </p>
+      )}
+      {conflict && (
+        <button
+          type="button"
+          className={`${ghostBtn} mt-2`}
+          onClick={() => void wipeLocalData().then(() => { setConflict(null); setMessage({ kind: "ok", text: "Datos de este dispositivo borrados. Ya podés iniciar sesión con otra cuenta." }); })}
+        >
+          Borrar los datos de este dispositivo
+        </button>
       )}
     </form>
   );
