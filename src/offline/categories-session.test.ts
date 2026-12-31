@@ -128,7 +128,7 @@ describe("arranque rápido con sesión persistente", () => {
     storage.set("gastos.session", "yo@x.com");
     expect(getSession().status).toBe("restoring");
     await refreshSession(me(200, { user: { email: "yo@x.com" }, quota: { used: 3, limit: null } }));
-    expect(getSession()).toEqual({ status: "user", email: "yo@x.com" });
+    expect(getSession()).toEqual({ status: "user", email: "yo@x.com", role: "user" });
     expect(getCachedSession()).toBe("yo@x.com");
     expect(JSON.parse(storage.get("gastos.quota")!)).toEqual({ used: 3, limit: null });
   });

@@ -62,7 +62,7 @@ describe("rutas de autenticación", () => {
     expect(JSON.stringify(await r.clone().json())).not.toContain(PASS);
 
     const cookie = cookieOf(r);
-    expect(await (await call(me, "/api/auth/me", { method: "GET", cookie })).json()).toEqual({ user: { email: "yo@x.com" }, quota: { used: 0, limit: 200 } });
+    expect(await (await call(me, "/api/auth/me", { method: "GET", cookie })).json()).toEqual({ user: { email: "yo@x.com", role: "user", displayName: null }, quota: { used: 0, limit: 200 } });
     const out = await call(logout, "/api/auth/logout", { cookie });
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
     const after = await call(me, "/api/auth/me", { method: "GET", cookie });
@@ -259,7 +259,7 @@ describe("cupo de gastos por usuario (POST /api/sync)", () => {
     const more = await push(cookie, Array.from({ length: 5 }, () => expenseOp(uuid())));
     expect(more.results.map((r) => r.status)).toEqual(Array(5).fill("applied"));
     expect(more.quota).toEqual({ used: 205, limit: null });
-    expect(await (await call(me, "/api/auth/me", { method: "GET", cookie })).json()).toEqual({ user: { email: OWNER }, quota: { used: 205, limit: null } });
+    expect(await (await call(me, "/api/auth/me", { method: "GET", cookie })).json()).toEqual({ user: { email: OWNER, role: "user", displayName: null }, quota: { used: 205, limit: null } });
   });
 });
 

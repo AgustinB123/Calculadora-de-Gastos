@@ -6,6 +6,7 @@ import { startSyncWorker } from "@/offline/sync-worker";
 import { startInstallListener } from "@/pwa/install";
 import { CheckDraw, Scene } from "./art";
 import { AccountPanel } from "./AccountPanel";
+import { AdminPanel } from "./AdminPanel";
 import { QuotaNotice } from "./QuotaBadge";
 import { BackupPanel } from "./BackupPanel";
 import { BudgetAlerts } from "./BudgetAlerts";
@@ -92,6 +93,7 @@ export function App() {
         {tab === "more" && (
           <div className="space-y-5">
             <AccountPanel />
+            {session.status === "user" && session.role === "admin" && <AdminPanel />}
             <CategoriesPanel />
             <BudgetsPanel />
             <BackupPanel />

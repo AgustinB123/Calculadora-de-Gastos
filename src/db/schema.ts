@@ -40,9 +40,18 @@ export const users = pgTable(
     email: text("email").notNull(),
     /** `scrypt$N$r$p$salt$hash`. El usuario legacy tiene "!" (no es un hash válido: nunca puede iniciar sesión). */
     passwordHash: text("password_hash").notNull(),
+    /** `admin` solo se asigna por la siembra (`npm run db:migrate`); ninguna ruta pública lo concede. */
+    role: text("role").$type<"user" | "admin">().notNull().default("user"),
+    /** Nombre o etiqueta visible que puede poner un administrador. */
+    displayName: text("display_name"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("users_email_uq").on(t.email), check("users_email_lower", sql`${t.email} = lower(${t.email})`)],
+  (t) => [
+    uniqueIndex("users_email_uq").on(t.email),
+    check("users_email_lower", sql`${t.email} = lower(${t.email})`),
+    check("users_role_valid", sql`${t.role} in ('user', 'admin')`),
+    check("users_display_name_len", sql`${t.displayName} is null or length(${t.displayName}) between 1 and 80`),
+  ],
 );
 
 /** `id` es el SHA-256 del token de sesión: un volcado de la base no permite secuestrar sesiones. */

@@ -14,6 +14,13 @@ export const credentialsSchema = z.object({
   password: z.string().max(1024),
 });
 
+/** El login acepta además el usuario fijo "admin" (que no es un correo). El registro sigue exigiendo un correo válido. */
+export const ADMIN_LOGIN = "admin";
+export const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.union([z.literal(ADMIN_LOGIN), z.email().max(254)])),
+  password: z.string().max(1024),
+});
+
 export type AuthFailure =
   | { ok: false; status: 400; error: "invalid_input" }
   | { ok: false; status: 400; error: "weak_password"; problem: PasswordProblem }
@@ -69,11 +76,11 @@ export async function register(db: AppDb, config: AuthConfig, input: unknown, ip
   if (outcome === "taken") return { ok: false, status: 409, error: "email_taken" };
 
   const session = await createSession(db, id);
-  return { ok: true, user: { id, email }, ...session, claimedLegacy: outcome === "owner" };
+  return { ok: true, user: { id, email, role: "user", displayName: null }, ...session, claimedLegacy: outcome === "owner" };
 }
 
 export async function login(db: AppDb, config: AuthConfig, input: unknown, ip: string): Promise<AuthSuccess | AuthFailure> {
-  const parsed = credentialsSchema.safeParse(input);
+  const parsed = loginSchema.safeParse(input);
   if (!parsed.success) return { ok: false, status: 400, error: "invalid_input" };
   const { email, password } = parsed.data;
 
@@ -83,11 +90,11 @@ export async function login(db: AppDb, config: AuthConfig, input: unknown, ip: s
   ]);
   if (blocked) return blocked;
 
-  const [user] = await db.select({ id: users.id, passwordHash: users.passwordHash }).from(users).where(eq(users.email, email)).limit(1);
+  const [user] = await db.select({ id: users.id, passwordHash: users.passwordHash, role: users.role, displayName: users.displayName }).from(users).where(eq(users.email, email)).limit(1);
   // Siempre se calcula un hash: el tiempo de respuesta no distingue "correo inexistente" de "contraseña incorrecta".
   const valid = await verifyPassword(password, user?.passwordHash ?? (await dummyHash()));
   if (!user || !valid) return { ok: false, status: 401, error: "invalid_credentials" };
 
   const session = await createSession(db, user.id);
-  return { ok: true, user: { id: user.id, email }, ...session };
+  return { ok: true, user: { id: user.id, email, role: user.role, displayName: user.displayName }, ...session };
 }

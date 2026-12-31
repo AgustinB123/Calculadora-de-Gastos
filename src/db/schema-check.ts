@@ -33,6 +33,9 @@ export async function checkSchema(db: AppDb): Promise<SchemaStatus> {
   if (present.has("shared_expenses") && !columns.some((c) => c.table_name === "shared_expenses" && c.column_name === "payment_currency")) {
     problems.push("faltan la moneda del alias, la aclaración y las cotizaciones de gastos compartidos: falta la migración 0005");
   }
+  if (present.has("users") && !columns.some((c) => c.table_name === "users" && c.column_name === "role")) {
+    problems.push("faltan los roles de usuario (cuenta admin): falta la migración 0006");
+  }
   if (missingTables.length > 0) problems.push(`faltan tablas: ${missingTables.join(", ")}`);
   return { ok: problems.length === 0, missingTables, problems };
 }

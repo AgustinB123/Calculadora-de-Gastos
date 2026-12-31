@@ -75,8 +75,8 @@ export function AccountPanel() {
       <p className="mt-1 text-xs text-muted">
         La app funciona sin cuenta. Con cuenta, tus gastos se respaldan y quedan aislados de los de otras personas.
       </p>
-      <label className={`${labelClass} mt-3`} htmlFor="auth-email">Correo</label>
-      <input id="auth-email" type="email" inputMode="email" autoComplete="email" required maxLength={254} className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} />
+      <label className={`${labelClass} mt-3`} htmlFor="auth-email">{mode === "login" ? "Correo o usuario" : "Correo"}</label>
+      <input id="auth-email" type={mode === "login" ? "text" : "email"} inputMode="email" autoComplete={mode === "login" ? "username" : "email"} autoCapitalize="none" spellCheck={false} required maxLength={254} className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} />
       <label className={`${labelClass} mt-3`} htmlFor="auth-pass">Contraseña</label>
       <input
         id="auth-pass"

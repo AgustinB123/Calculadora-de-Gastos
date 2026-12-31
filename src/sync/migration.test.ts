@@ -70,3 +70,21 @@ describe("migración 0005: cobro con moneda, aclaración y cotizaciones sobre ga
     await expect(db.exec(`update shared_expenses set payment_note = repeat('x', 201)`)).rejects.toThrow();
   });
 });
+
+describe("migración 0006: roles sobre cuentas existentes", () => {
+  it("las cuentas de la 0005 quedan como 'user', sin nombre y con todos sus datos; rechaza roles inválidos", async () => {
+    const db = new PGlite();
+    for (const f of files.slice(0, 6)) await run(db, f); // producción con la 0005
+    await db.exec(`insert into users(id,email,password_hash) values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','a@x.com','scrypt$x')`);
+
+    await run(db, files[6]!);
+
+    const rows = (await db.query<{ email: string; password_hash: string; role: string; display_name: string | null }>(`select email, password_hash, role, display_name from users`)).rows;
+    expect(rows.length).toBeGreaterThanOrEqual(2); // la cuenta y el usuario técnico de la 0003
+    expect(rows.every((r) => r.role === "user" && r.display_name === null)).toBe(true);
+    expect(rows.find((r) => r.email === "a@x.com")?.password_hash).toBe("scrypt$x");
+    await expect(db.exec(`update users set role = 'root'`)).rejects.toThrow();
+    await expect(db.exec(`update users set display_name = ''`)).rejects.toThrow();
+    await expect(db.exec(`update users set display_name = repeat('x', 81)`)).rejects.toThrow();
+  });
+});

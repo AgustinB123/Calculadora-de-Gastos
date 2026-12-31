@@ -42,7 +42,7 @@ describe("base con migraciones incompletas (causa raíz del 'Error interno')", (
   });
 
   it("con todas las migraciones los mismos ops se aplican", async () => {
-    const full = await createPartialDb(6);
+    const full = await createPartialDb(7);
     await full.client.exec(`insert into users(id,email,password_hash) values ('${USER_A}','a@example.com','!')`);
     const db = full as unknown as SyncDb;
     expect((await applySyncOps(db, USER_A, ops)).map((r) => r.status)).toEqual(["applied", "applied"]);
@@ -72,6 +72,10 @@ describe("base con migraciones incompletas (causa raíz del 'Error interno')", (
     expect(beforeCobro).toMatchObject({ ok: false, missingTables: [] });
     expect(beforeCobro.problems.join(" ")).toMatch(/0005/);
 
-    expect(await checkSchema(await createPartialDb(6))).toEqual({ ok: true, missingTables: [], problems: [] });
+    const beforeRoles = await checkSchema(await createPartialDb(6));
+    expect(beforeRoles).toMatchObject({ ok: false, missingTables: [] });
+    expect(beforeRoles.problems.join(" ")).toMatch(/0006/);
+
+    expect(await checkSchema(await createPartialDb(7))).toEqual({ ok: true, missingTables: [], problems: [] });
   }, 60_000); // aplica las migraciones varias veces en Postgres embebido
 });

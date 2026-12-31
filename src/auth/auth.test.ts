@@ -156,7 +156,7 @@ describe("sesiones y cookie", () => {
     const [row] = await db.select().from(schema.sessions);
     expect(row?.id).toBe(hashToken(token));
     expect(row?.id).not.toBe(token);
-    expect(await findSession(db, token)).toEqual({ id: ctx.userId, email: "a@example.com" });
+    expect(await findSession(db, token)).toEqual({ id: ctx.userId, email: "a@example.com", role: "user", displayName: null });
     await destroySession(db, token);
     expect(await findSession(db, token)).toBeNull();
   });

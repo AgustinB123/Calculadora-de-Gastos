@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const g = await guard(request, { mutating: false, requireUser: false });
   if (!g.ok) return g.response;
   try {
-    return json(g.user ? { user: { email: g.user.email }, quota: await getQuota(g.db, g.user.id) } : { user: null });
+    return json(g.user ? { user: { email: g.user.email, role: g.user.role, displayName: g.user.displayName }, quota: await getQuota(g.db, g.user.id) } : { user: null });
   } finally {
     await g.close();
   }

@@ -7,9 +7,13 @@ import type { AuthConfig } from "./config";
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const REFRESH_WHEN_BELOW_SECONDS = 15 * 24 * 60 * 60;
 
+export type Role = "user" | "admin";
+
 export interface SessionUser {
   id: string;
   email: string;
+  role: Role;
+  displayName: string | null;
 }
 
 /** Solo se guarda el hash: con un volcado de la base no se pueden reutilizar las sesiones. */
@@ -36,6 +40,8 @@ export async function findSession(db: AppDb, token: string): Promise<SessionUser
     .select({
       userId: sessions.userId,
       email: users.email,
+      role: users.role,
+      displayName: users.displayName,
       remaining: sql<number>`extract(epoch from (${sessions.expiresAt} - now()))`,
     })
     .from(sessions)
@@ -49,7 +55,7 @@ export async function findSession(db: AppDb, token: string): Promise<SessionUser
       .set({ expiresAt: sql`now() + make_interval(secs => ${SESSION_TTL_SECONDS}::double precision)` as unknown as string })
       .where(eq(sessions.id, id));
   }
-  return { id: row.userId, email: row.email };
+  return { id: row.userId, email: row.email, role: row.role, displayName: row.displayName };
 }
 
 export async function destroySession(db: AppDb, token: string): Promise<void> {

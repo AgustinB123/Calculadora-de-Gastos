@@ -13,7 +13,7 @@ export type SessionState =
   | { status: "anonymous" }
   | { status: "restoring"; email: string }
   | { status: "offline"; email: string | null }
-  | { status: "user"; email: string };
+  | { status: "user"; email: string; role?: "user" | "admin" };
 
 /** Última sesión válida vista en este dispositivo (solo el correo y el cupo; nunca credenciales: la cookie es HttpOnly). */
 const SESSION_KEY = "gastos.session";
@@ -81,12 +81,12 @@ export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<S
   try {
     const response = await fetchImpl("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
     if (response.ok) {
-      const body = (await response.json()) as { user?: { email?: string } | null; quota?: unknown };
+      const body = (await response.json()) as { user?: { email?: string; role?: string } | null; quota?: unknown };
       const email = body.user?.email;
       const quota = quotaSchema.safeParse(body.quota);
       setQuotaState(email && quota.success ? quota.data : null);
       if (email && quota.success) store()?.setItem(QUOTA_KEY, JSON.stringify(quota.data));
-      set(email ? { status: "user", email } : { status: "anonymous" });
+      set(email ? { status: "user", email, role: body.user?.role === "admin" ? "admin" : "user" } : { status: "anonymous" });
     } else if (response.status === 401) {
       set({ status: "anonymous" });
     } else {
@@ -121,7 +121,7 @@ export async function authenticate(mode: AuthMode, email: string, password: stri
   } catch {
     return { ok: false, message: "Sin conexión: para iniciar sesión necesitás internet." };
   }
-  const body = (await response.json().catch(() => ({}))) as { error?: string; user?: { email: string }; claimedLegacy?: boolean };
+  const body = (await response.json().catch(() => ({}))) as { error?: string; user?: { email: string; role?: string }; claimedLegacy?: boolean };
   if (!response.ok || !body.user) {
     return { ok: false, message: MESSAGES[body.error ?? ""] ?? "No se pudo completar la operación. Probá de nuevo." };
   }
@@ -141,7 +141,7 @@ export async function authenticate(mode: AuthMode, email: string, password: stri
     await wipeLocalData();
   }
   setOwner(body.user.email);
-  set({ status: "user", email: body.user.email });
+  set({ status: "user", email: body.user.email, role: body.user.role === "admin" ? "admin" : "user" });
   return { ok: true, claimedLegacy: body.claimedLegacy === true };
 }
 

@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "drizzle-kit migrate && node scripts/seed-admin.mjs",
+    "db:seed-admin": "node scripts/seed-admin.mjs",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs"
   },
