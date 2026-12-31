@@ -1,10 +1,10 @@
 import { z } from "zod";
 import "@/domain/zod-setup";
 import { isSnapshotConsistent, type CurrencyCode, type IsoTimestamp } from "@/domain";
-import { categoryPayload, expensePayload, fxRatePayload, subcategoryPayload } from "@/sync/protocol";
+import { categoryPayload, currencyPayload, expensePayload, fxRatePayload, subcategoryPayload } from "@/sync/protocol";
 import type { GastosDB } from "./db";
 import { allTables, budgetPayload, enqueue, nowIso } from "./repo";
-import type { Budget, Category, EntityId, Expense, FxRate, Subcategory } from "./types";
+import type { Budget, Category, CustomCurrency, EntityId, Expense, FxRate, Subcategory } from "./types";
 
 export const BACKUP_APP = "gastos-pwa";
 export const BACKUP_VERSION = 1;
@@ -36,6 +36,8 @@ const backupSchema = z.object({
     expenses: z.array(expensePayload).max(500_000),
     fxRates: z.array(fxRatePayload).max(100),
     budgets: z.array(budgetSchema).max(10_000),
+    /** Opcional: los respaldos anteriores a las monedas personalizadas no lo traen. */
+    customCurrencies: z.array(currencyPayload).max(200).default([]),
   }),
 });
 export type BackupFile = z.infer<typeof backupSchema>;
@@ -46,20 +48,22 @@ export interface LocalSnapshot {
   expenses: Expense[];
   fxRates: FxRate[];
   budgets: Budget[];
+  customCurrencies: CustomCurrency[];
 }
 
 // ---------- Exportar ----------
 
 /** Incluye también los borrados lógicos: así un restauro posterior no "resucita" gastos eliminados. */
 export async function readSnapshot(db: GastosDB): Promise<LocalSnapshot> {
-  const [categories, subcategories, expenses, fxRates, budgets] = await Promise.all([
+  const [categories, subcategories, expenses, fxRates, budgets, customCurrencies] = await Promise.all([
     db.categories.toArray(),
     db.subcategories.toArray(),
     db.expenses.toArray(),
     db.fx_rates.toArray(),
     db.budgets.toArray(),
+    db.custom_currencies.toArray(),
   ]);
-  return { categories, subcategories, expenses, fxRates, budgets };
+  return { categories, subcategories, expenses, fxRates, budgets, customCurrencies };
 }
 
 export async function exportBackup(db: GastosDB, now: Date = new Date()): Promise<BackupFile> {
@@ -102,6 +106,7 @@ export interface RestorePlan {
   expenses: Write<Expense>[];
   fxRates: Write<FxRate>[];
   budgets: Write<Budget>[];
+  customCurrencies: Write<CustomCurrency>[];
   /** Cuántas filas del respaldo se descartan por ser más viejas o iguales a las locales. */
   skipped: number;
   /** Categorías/detalles del respaldo que se unieron a una existente con el mismo nombre. */
@@ -117,8 +122,15 @@ const newer = (incoming: IsoTimestamp, current: IsoTimestamp) => Date.parse(inco
  * Categorías/detalles con el mismo nombre que uno activo local se fusionan y se remapean las referencias.
  */
 export function computeRestore(local: LocalSnapshot, backup: BackupFile): RestorePlan {
-  const plan: RestorePlan = { categories: [], subcategories: [], expenses: [], fxRates: [], budgets: [], skipped: 0, merged: 0 };
+  const plan: RestorePlan = { categories: [], subcategories: [], expenses: [], fxRates: [], budgets: [], customCurrencies: [], skipped: 0, merged: 0 };
   const { data } = backup;
+
+  const localCur = new Map(local.customCurrencies.map((c) => [c.code, c]));
+  for (const c of data.customCurrencies) {
+    const existing = localCur.get(c.code);
+    if (existing && !newer(c.updatedAt, existing.updatedAt)) plan.skipped++;
+    else plan.customCurrencies.push({ row: { ...c, decimals: existing?.decimals ?? c.decimals }, kind: existing ? "update" : "create" });
+  }
 
   const localCat = new Map(local.categories.map((c) => [c.id, c]));
   const activeCatByName = new Map(local.categories.filter((c) => c.deletedAt === null).map((c) => [norm(c.name), c.id]));
@@ -215,6 +227,10 @@ export async function restoreBackup(db: GastosDB, backup: BackupFile): Promise<R
     const plan = computeRestore(await readSnapshot(db), backup);
     const opFor = (w: Write<{ deletedAt: IsoTimestamp | null }>) => (w.row.deletedAt ? "delete" : w.kind);
 
+    for (const w of plan.customCurrencies) {
+      await db.custom_currencies.put(w.row);
+      await enqueue(db, "currency", w.row.code, opFor(w), w.row, nowIso());
+    }
     for (const w of plan.categories) {
       await db.categories.put(w.row);
       await enqueue(db, "category", w.row.id, opFor(w), w.row, nowIso());
@@ -240,6 +256,6 @@ export async function restoreBackup(db: GastosDB, backup: BackupFile): Promise<R
 }
 
 export function planTotals(plan: RestorePlan): { added: number; updated: number } {
-  const all = [plan.categories, plan.subcategories, plan.expenses, plan.fxRates, plan.budgets].flat() as Write<unknown>[];
+  const all = [plan.categories, plan.subcategories, plan.expenses, plan.fxRates, plan.budgets, plan.customCurrencies].flat() as Write<unknown>[];
   return { added: all.filter((w) => w.kind === "create").length, updated: all.filter((w) => w.kind === "update").length };
 }

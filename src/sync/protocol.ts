@@ -1,6 +1,6 @@
 import { z } from "zod";
 import "@/domain/zod-setup";
-import { CURRENCIES, MAX_AMOUNT, MAX_BASE_AMOUNT, MAX_RATE, MIN_RATE, SYNC_OPERATIONS, type CurrencyCode } from "@/domain";
+import { COLOR_RE, CURRENCY_CODE_RE, MAX_AMOUNT, MAX_BASE_AMOUNT, MAX_RATE, MIN_RATE, SYNC_OPERATIONS } from "@/domain";
 import { toIsoTimestamp } from "./timestamps";
 
 /** Contrato compartido cliente/servidor de POST /api/sync. */
@@ -16,11 +16,22 @@ const timestamp = z.string().transform((value, ctx) => {
 });
 const id = z.uuid();
 const name = z.string().trim().min(1).max(100);
-const currency = z.enum(Object.keys(CURRENCIES) as [CurrencyCode, ...CurrencyCode[]]);
+const currency = z.string().regex(CURRENCY_CODE_RE, "código de moneda inválido");
 
 const syncable = { id, createdAt: timestamp, updatedAt: timestamp, deletedAt: timestamp.nullable() };
 
-export const categoryPayload = z.object({ ...syncable, name });
+const color = z.string().regex(COLOR_RE, "color inválido").nullish();
+export const categoryPayload = z.object({ ...syncable, name, color });
+export const currencyPayload = z.object({
+  code: currency,
+  name: z.string().trim().min(1).max(40),
+  symbol: z.string().trim().min(1).max(6),
+  flag: z.string().trim().min(1).max(16),
+  decimals: z.number().int().min(0).max(4),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  deletedAt: timestamp.nullable(),
+});
 export const subcategoryPayload = z.object({ ...syncable, categoryId: id, name });
 export const expensePayload = z.object({
   ...syncable,
@@ -60,6 +71,7 @@ export const syncOpSchema = z.discriminatedUnion("entity", [
   z.object({ ...opBase, entity: z.literal("budget"), payload: budgetPayload }),
   z.object({ ...opBase, entity: z.literal("expense"), payload: expensePayload }),
   z.object({ ...opBase, entity: z.literal("fx_rate"), payload: fxRatePayload }),
+  z.object({ ...opBase, entity: z.literal("currency"), payload: currencyPayload }),
 ]);
 export type SyncOp = z.infer<typeof syncOpSchema>;
 
@@ -95,6 +107,7 @@ export type SyncResponse = z.infer<typeof syncResponseSchema>;
  */
 export const pullResponseSchema = z.object({
   categories: z.array(z.unknown()),
+  customCurrencies: z.array(z.unknown()),
   subcategories: z.array(z.unknown()),
   expenses: z.array(z.unknown()),
   fxRates: z.array(z.unknown()),

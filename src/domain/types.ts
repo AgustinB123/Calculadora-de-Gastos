@@ -3,7 +3,7 @@ import type { CurrencyCode } from "./currency";
 /** Valores permitidos compartidos entre Dexie, Drizzle (CHECK constraints) y la API. */
 export const SYNC_STATUSES = ["pending", "synced", "error"] as const;
 export const SYNC_OPERATIONS = ["create", "update", "delete"] as const;
-export const SYNC_ENTITIES = ["expense", "category", "subcategory", "budget", "fx_rate"] as const;
+export const SYNC_ENTITIES = ["expense", "category", "subcategory", "budget", "fx_rate", "currency"] as const;
 
 export type SyncStatus = (typeof SYNC_STATUSES)[number];
 export type SyncOperation = (typeof SYNC_OPERATIONS)[number];

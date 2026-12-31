@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import {
   BASE_CURRENCY,
-  CURRENCY_CODES,
+  categoryColor,
+  withAlpha,
   currencyLabel,
   type CurrencyCode,
   expensesToCsv,
@@ -15,7 +16,7 @@ import {
   type ExpenseFilters,
 } from "@/domain";
 import { getLocalDb } from "@/offline/db";
-import { useAllSubcategories, useCategories, useExpenses, useSubcategories } from "@/offline/hooks";
+import { useAllSubcategories, useCategories, useCustomCurrencies, useExpenses, useSubcategories } from "@/offline/hooks";
 import { deleteExpense } from "@/offline/repo";
 import type { Expense } from "@/offline/types";
 import { CSV_BOM, downloadText, todayStamp } from "./download";
@@ -29,10 +30,13 @@ export function History() {
   const expenses = useExpenses();
   const categories = useCategories();
   const allSubs = useAllSubcategories();
+  useCustomCurrencies(); // re-renderiza al cambiar nombres/banderas de monedas
+  const usedCurrencies = useMemo(() => [...new Set((expenses ?? []).map((e) => e.currency))].sort(), [expenses]);
   const [f, setF] = useState<FormFilters>({ ...EMPTY });
   const [editing, setEditing] = useState<Expense | null>(null);
   const subOptions = useSubcategories(f.categoryId || null);
 
+  const colors = useMemo(() => new Map((categories ?? []).map((c) => [c.id, categoryColor(c)])), [categories]);
   const names = useMemo(
     () => ({
       category: new Map((categories ?? []).map((c) => [c.id, c.name])),
@@ -80,7 +84,7 @@ export function History() {
       <div className="grid grid-cols-2 gap-2">
         <select className={inputClass} aria-label="Moneda" value={f.currency} onChange={(e) => set("currency", e.target.value)}>
           <option value="">Todas las monedas</option>
-          {CURRENCY_CODES.map((c) => (
+          {usedCurrencies.map((c) => (
             <option key={c} value={c}>{currencyLabel(c)}</option>
           ))}
         </select>
@@ -130,12 +134,20 @@ export function History() {
       ) : (
         <ul className="space-y-2">
           {filtered.map((e, index) => (
-            <li key={e.id} className="rise rounded-xl border border-line bg-surface p-3" style={{ "--i": Math.min(index, 8) } as React.CSSProperties}>
+            <li
+              key={e.id}
+              className="rise rounded-xl border border-line border-l-4 bg-surface p-3"
+              style={{
+                "--i": Math.min(index, 8),
+                borderLeftColor: colors.get(e.categoryId) ?? "transparent",
+                backgroundImage: `linear-gradient(90deg, ${withAlpha(colors.get(e.categoryId) ?? "#000000", 0.1)}, transparent 55%)`,
+              } as React.CSSProperties}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="truncate font-medium">{e.description}</div>
                   <div className="text-xs text-muted">
-                    {formatDateTime(e.spentAt)} · {names.category.get(e.categoryId) ?? "—"}
+                    {formatDateTime(e.spentAt)} · <span style={{ color: colors.get(e.categoryId) }}>{names.category.get(e.categoryId) ?? "—"}</span>
                     {e.subcategoryId && ` › ${names.subcategory.get(e.subcategoryId) ?? ""}`}
                   </div>
                 </div>

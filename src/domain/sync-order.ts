@@ -8,8 +8,9 @@ export const SYNC_ENTITY_RANK: Record<SyncEntity, number> = {
   category: 0,
   subcategory: 1,
   budget: 2,
-  fx_rate: 3,
-  expense: 4,
+  currency: 3,
+  fx_rate: 4,
+  expense: 5,
 };
 
 /** Orden de envío: cronológico (causal) y, ante empate, padres antes que hijos. */

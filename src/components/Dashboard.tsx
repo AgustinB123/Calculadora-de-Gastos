@@ -3,6 +3,9 @@
 import { useMemo, useState } from "react";
 import {
   BASE_CURRENCY,
+  categoryColor,
+  colorForKey,
+  currencyLabel,
   currentMonth,
   expensesInMonth,
   formatMoney,
@@ -11,9 +14,10 @@ import {
   shiftMonth,
   summarize,
 } from "@/domain";
-import { useBudgetProgress, useCategories, useExpenses } from "@/offline/hooks";
+import { useBudgetProgress, useCategories, useCustomCurrencies, useExpenses } from "@/offline/hooks";
 import { Sparkle } from "./art";
 import { BudgetBar } from "./BudgetBar";
+import { Donut } from "./charts";
 import { ghostBtn } from "./ui";
 
 export function Dashboard() {
@@ -21,14 +25,26 @@ export function Dashboard() {
   const expenses = useExpenses();
   const categories = useCategories();
   const budgets = useBudgetProgress(month);
+  useCustomCurrencies(); // nombres/banderas de monedas personalizadas
+  const [by, setBy] = useState<"category" | "currency">("category");
+  const [view, setView] = useState<"donut" | "bars">("donut");
 
   const monthExpenses = useMemo(() => expensesInMonth(expenses ?? [], month), [expenses, month]);
   const summary = useMemo(() => summarize(monthExpenses), [monthExpenses]);
   const names = useMemo(() => new Map((categories ?? []).map((c) => [c.id, c.name])), [categories]);
+  const colors = useMemo(() => new Map((categories ?? []).map((c) => [c.id, categoryColor(c)])), [categories]);
+  // Filas del gráfico: siempre en ARS según los snapshots de cada compra.
+  const rows = useMemo(
+    () =>
+      by === "category"
+        ? summary.byCategory.map((c) => ({ key: c.categoryId, label: names.get(c.categoryId) ?? "Sin categoría", value: c.base, color: colors.get(c.categoryId) ?? "#9db5cf", note: "" }))
+        : summary.byCurrency.map((c) => ({ key: c.currency, label: currencyLabel(c.currency), value: c.base, color: colorForKey(c.currency), note: c.currency === BASE_CURRENCY ? "" : formatMoney(c.amount, c.currency) })),
+    [by, summary, names, colors],
+  );
   const isCurrent = isSameMonth(month, currentMonth());
 
   if (expenses === undefined) return <p className="p-4 text-muted">Cargando…</p>;
-  const maxCategory = summary.byCategory[0]?.base ?? 0;
+  const maxRow = rows.reduce((m, r) => Math.max(m, r.value), 0);
 
   return (
     <section className="space-y-4">
@@ -53,30 +69,38 @@ export function Dashboard() {
         <p className="py-6 text-center text-muted">No hay gastos en este mes.</p>
       ) : (
         <>
-          <div className="rise rounded-xl border border-line bg-surface p-4" style={{ "--i": 1 } as React.CSSProperties}>
-            <h3 className="mb-2 text-sm font-semibold text-muted">Por moneda</h3>
-            <ul className="space-y-2">
-              {summary.byCurrency.map((c) => (
-                <li key={c.currency} className="flex items-baseline justify-between gap-2">
-                  <span className="font-semibold">{formatMoney(c.amount, c.currency)}</span>
-                  {c.currency !== BASE_CURRENCY && <span className="text-sm text-muted">≈ {formatMoney(c.base, BASE_CURRENCY)}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rise rounded-xl border border-line bg-surface p-4" style={{ "--i": 1 } as React.CSSProperties}>
-            <h3 className="mb-2 text-sm font-semibold text-muted">Por categoría</h3>
+          <div className="rise space-y-3 rounded-xl border border-line bg-surface p-4" style={{ "--i": 1 } as React.CSSProperties}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1" role="group" aria-label="Agrupar por">
+                {([["category", "Categoría"], ["currency", "Moneda"]] as const).map(([id, label]) => (
+                  <button key={id} aria-pressed={by === id} className={`${ghostBtn} ${by === id ? "!border-gold !text-gold" : ""}`} onClick={() => setBy(id)}>{label}</button>
+                ))}
+              </div>
+              <div className="flex gap-1" role="group" aria-label="Tipo de gráfico">
+                {([["donut", "Torta"], ["bars", "Barras"]] as const).map(([id, label]) => (
+                  <button key={id} aria-pressed={view === id} className={`${ghostBtn} ${view === id ? "!border-gold !text-gold" : ""}`} onClick={() => setView(id)}>{label}</button>
+                ))}
+              </div>
+            </div>
+            {view === "donut" && <Donut slices={rows} center={formatMoney(summary.totalBase, BASE_CURRENCY).replace(` ${BASE_CURRENCY}`, "")} caption={`${BASE_CURRENCY} · por ${by === "category" ? "categoría" : "moneda"}`} />}
             <ul className="space-y-3">
-              {summary.byCategory.map((c) => (
-                <li key={c.categoryId}>
+              {rows.map((r) => (
+                <li key={r.key}>
                   <div className="flex items-baseline justify-between gap-2 text-sm">
-                    <span className="truncate font-medium">{names.get(c.categoryId) ?? "Sin categoría"}</span>
-                    <span>{formatMoney(c.base, BASE_CURRENCY)} <span className="text-xs text-muted">({Math.round((c.base / (summary.totalBase || 1)) * 100)}%)</span></span>
+                    <span className="flex min-w-0 items-center gap-2 font-medium">
+                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.color }} />
+                      <span className="truncate">{r.label}</span>
+                    </span>
+                    <span className="shrink-0">
+                      {formatMoney(r.value, BASE_CURRENCY)} <span className="text-xs text-muted">({Math.round((r.value / (summary.totalBase || 1)) * 100)}%)</span>
+                    </span>
                   </div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-line">
-                    <div className="bar-fill h-full bg-gold" style={{ width: `${maxCategory > 0 ? (c.base / maxCategory) * 100 : 0}%` }} />
-                  </div>
+                  {r.note && <div className="pl-4 text-xs text-muted">{r.note}</div>}
+                  {view === "bars" && (
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-line">
+                      <div className="bar-fill h-full" style={{ width: `${maxRow > 0 ? (r.value / maxRow) * 100 : 0}%`, background: r.color }} />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

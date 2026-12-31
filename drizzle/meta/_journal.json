@@ -29,6 +29,13 @@
       "when": 1798409618793,
       "tag": "0003_cool_tyger_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798674091624,
+      "tag": "0004_multi_moneda_color_amigos",
+      "breakpoints": true
     }
   ]
 }

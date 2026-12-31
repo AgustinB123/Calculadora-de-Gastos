@@ -42,7 +42,7 @@ describe("base con migraciones incompletas (causa raíz del 'Error interno')", (
   });
 
   it("con todas las migraciones los mismos ops se aplican", async () => {
-    const full = await createPartialDb(4);
+    const full = await createPartialDb(5);
     await full.client.exec(`insert into users(id,email,password_hash) values ('${USER_A}','a@example.com','!')`);
     const db = full as unknown as SyncDb;
     expect((await applySyncOps(db, USER_A, ops)).map((r) => r.status)).toEqual(["applied", "applied"]);
@@ -51,7 +51,7 @@ describe("base con migraciones incompletas (causa raíz del 'Error interno')", (
   it("checkSchema lo detecta antes de sincronizar", async () => {
     const old = await checkSchema(await createPartialDb(1));
     expect(old.ok).toBe(false);
-    expect(old.missingTables).toEqual(["entity_aliases", "users", "sessions", "rate_limits", "budgets"]);
+    expect(old.missingTables).toEqual(["entity_aliases", "users", "sessions", "rate_limits", "budgets", "custom_currencies", "shared_expenses", "shared_shares", "payment_proofs"]);
     expect(old.problems.join(" ")).toMatch(/entity_id es uuid.*0001/);
 
     const mid = await checkSchema(await createPartialDb(2));
@@ -60,9 +60,14 @@ describe("base con migraciones incompletas (causa raíz del 'Error interno')", (
 
     const beforeAuth = await checkSchema(await createPartialDb(3));
     expect(beforeAuth.ok).toBe(false);
-    expect(beforeAuth.missingTables).toEqual(["users", "sessions", "rate_limits", "budgets"]);
+    expect(beforeAuth.missingTables).toEqual(["users", "sessions", "rate_limits", "budgets", "custom_currencies", "shared_expenses", "shared_shares", "payment_proofs"]);
     expect(beforeAuth.problems.join(" ")).toMatch(/0003/);
 
-    expect(await checkSchema(await createPartialDb(4))).toEqual({ ok: true, missingTables: [], problems: [] });
-  });
+    const beforeFriends = await checkSchema(await createPartialDb(4));
+    expect(beforeFriends.ok).toBe(false);
+    expect(beforeFriends.missingTables).toEqual(["custom_currencies", "shared_expenses", "shared_shares", "payment_proofs"]);
+    expect(beforeFriends.problems.join(" ")).toMatch(/0004/);
+
+    expect(await checkSchema(await createPartialDb(5))).toEqual({ ok: true, missingTables: [], problems: [] });
+  }, 60_000); // aplica las migraciones varias veces en Postgres embebido
 });

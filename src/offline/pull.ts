@@ -2,6 +2,7 @@ import type { Quota } from "@/domain";
 import {
   budgetPayload,
   categoryPayload,
+  currencyPayload,
   expensePayload,
   fxRatePayload,
   pullResponseSchema,
@@ -70,13 +71,14 @@ interface Counters {
  */
 export async function applyPage(db: GastosDB, data: z.infer<typeof pullResponseSchema>): Promise<Counters> {
   const cats = valid(categoryPayload, data.categories);
+  const curs = valid(currencyPayload, data.customCurrencies);
   const subs = valid(subcategoryPayload, data.subcategories);
   const exps = valid(expensePayload, data.expenses);
   const fxs = valid(fxRatePayload, data.fxRates);
   const buds = valid(budgetPayload, data.budgets);
   const counters: Counters = { added: 0, updated: 0 };
 
-  await db.transaction("rw", [db.expenses, db.categories, db.subcategories, db.fx_rates, db.budgets, db.sync_queue], async () => {
+  await db.transaction("rw", [db.expenses, db.categories, db.subcategories, db.fx_rates, db.budgets, db.custom_currencies, db.sync_queue], async () => {
     const unsent = new Set(
       (await db.sync_queue.where("syncStatus").anyOf("pending", "error").toArray()).map((item) => `${item.entity}:${item.entityId}`),
     );
@@ -86,6 +88,14 @@ export async function applyPage(db: GastosDB, data: z.infer<typeof pullResponseS
       else counters.added++;
       return true;
     };
+
+    // Monedas personalizadas (primero: las demás filas pueden referirlas)
+    for (const c of curs) {
+      if (unsent.has(`currency:${c.code}`)) continue;
+      const local = await db.custom_currencies.get(c.code);
+      // Las archivadas SÍ se guardan: los gastos históricos las siguen mostrando con su nombre y bandera.
+      if (apply(local, incomingWins(local, c))) await db.custom_currencies.put({ ...c, decimals: local?.decimals ?? c.decimals });
+    }
 
     // Categorías
     const localCats = await db.categories.toArray();
@@ -104,7 +114,7 @@ export async function applyPage(db: GastosDB, data: z.infer<typeof pullResponseS
         }
       }
       if (apply(local, incomingWins(local, c))) {
-        await db.categories.put({ id: c.id, name: c.name, createdAt: c.createdAt, updatedAt: c.updatedAt, deletedAt: c.deletedAt });
+        await db.categories.put({ id: c.id, name: c.name, color: c.color ?? local?.color ?? null, createdAt: c.createdAt, updatedAt: c.updatedAt, deletedAt: c.deletedAt });
         if (c.deletedAt === null) activeCatByName.set(key(c.name), c.id);
       }
     }

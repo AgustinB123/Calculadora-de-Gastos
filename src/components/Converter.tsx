@@ -3,8 +3,7 @@
 import { useMemo, useState } from "react";
 import {
   BASE_CURRENCY,
-  CURRENCIES,
-  CURRENCY_CODES,
+  currencyInfo,
   currencyLabel,
   type CurrencyCode,
   convertToAll,
@@ -15,7 +14,7 @@ import {
   type FxOverrides,
 } from "@/domain";
 import { getLocalDb } from "@/offline/db";
-import { useFxRates } from "@/offline/hooks";
+import { useActiveCurrencyCodes, useFxRates } from "@/offline/hooks";
 import { saveFxRate } from "@/offline/repo";
 import { DecimalInput } from "./DecimalInput";
 import { ghostBtn, inputClass, labelClass } from "./ui";
@@ -23,18 +22,19 @@ import { ghostBtn, inputClass, labelClass } from "./ui";
 /** Conversor cruzado. Por defecto es solo consulta; guardar una tasa es una acción explícita. */
 export function Converter() {
   const rates = useFxRates();
+  const codes = useActiveCurrencyCodes();
   const [amount, setAmount] = useState("50");
   const [from, setFrom] = useState<CurrencyCode>("BRL");
   const [draft, setDraft] = useState<Partial<Record<CurrencyCode, string>>>({});
 
   const overrides = useMemo(() => {
     const out: FxOverrides = {};
-    for (const code of CURRENCY_CODES) {
+    for (const code of codes) {
       const value = parseDecimal(draft[code] ?? "");
       if (code !== BASE_CURRENCY && value !== null && value > 0) out[code] = value;
     }
     return out;
-  }, [draft]);
+  }, [draft, codes]);
 
   const parsed = parseDecimal(amount);
   const memory = useMemo(() => rates ?? {}, [rates]);
@@ -52,7 +52,7 @@ export function Converter() {
         <div>
           <label className={labelClass} htmlFor="conv-from">Moneda</label>
           <select id="conv-from" className={`${inputClass} h-[3.4rem]`} value={from} onChange={(e) => setFrom(e.target.value as CurrencyCode)}>
-            {CURRENCY_CODES.map((c) => (
+            {codes.map((c) => (
               <option key={c} value={c}>{currencyLabel(c)}</option>
             ))}
           </select>
@@ -60,7 +60,7 @@ export function Converter() {
       </div>
 
       <ul className="space-y-2">
-        {CURRENCY_CODES.map((code) => {
+        {codes.map((code) => {
           const result = results?.[code];
           const isBase = code === BASE_CURRENCY;
           const last = getLastRate(memory, code);
@@ -68,7 +68,7 @@ export function Converter() {
           return (
             <li key={code} className="rounded-xl border border-line bg-surface p-3">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm text-muted">{CURRENCIES[code].flag} {CURRENCIES[code].name}</span>
+                <span className="text-sm text-muted">{currencyInfo(code).flag} {currencyInfo(code).name}</span>
                 <span className="text-lg font-semibold">
                   {result === undefined ? "—" : formatMoney(result, code)}
                 </span>

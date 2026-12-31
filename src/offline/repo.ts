@@ -1,7 +1,10 @@
 import {
   BASE_CURRENCY,
   buildFxSnapshot,
-  CURRENCIES,
+  CATEGORY_COLORS,
+  CURRENCY_CODE_RE,
+  isCurrencyCode,
+  pickCategoryColor,
   MAX_AMOUNT,
   MAX_RATE,
   MIN_RATE,
@@ -16,7 +19,7 @@ import {
   type SyncOperation,
 } from "@/domain";
 import type { GastosDB } from "./db";
-import type { Budget, Category, EntityId, Expense, Subcategory } from "./types";
+import type { Budget, Category, CustomCurrency, EntityId, Expense, Subcategory } from "./types";
 
 /** Error de validación apto para mostrar al usuario. */
 export class ValidationError extends Error {
@@ -43,7 +46,7 @@ export function newId(): EntityId {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-export const allTables = (db: GastosDB) => [db.expenses, db.categories, db.subcategories, db.fx_rates, db.sync_queue, db.budgets];
+export const allTables = (db: GastosDB) => [db.expenses, db.categories, db.subcategories, db.fx_rates, db.sync_queue, db.budgets, db.custom_currencies];
 
 export async function enqueue(
   db: GastosDB,
@@ -114,10 +117,26 @@ export async function createCategory(db: GastosDB, name: string): Promise<Catego
     );
     if (existing) return existing;
     const now = nowIso();
-    const category: Category = { id: newId(), name: clean, createdAt: now, updatedAt: now, deletedAt: null };
+    // Color pastel automático: el menos usado entre las categorías activas.
+    const color = pickCategoryColor((await db.categories.toArray()).filter((c) => c.deletedAt === null).map((c) => c.color));
+    const category: Category = { id: newId(), name: clean, color, createdAt: now, updatedAt: now, deletedAt: null };
     await db.categories.add(category);
     await enqueue(db, "category", category.id, "create", category, now);
     return category;
+  });
+}
+
+/** Cambia el color de una categoría (elegido de la paleta pastel). */
+export async function setCategoryColor(db: GastosDB, categoryId: EntityId, color: string): Promise<Category> {
+  if (!(CATEGORY_COLORS as readonly string[]).includes(color)) throw new ValidationError("Color no disponible");
+  return db.transaction("rw", allTables(db), async () => {
+    const current = await db.categories.get(categoryId);
+    if (!current || current.deletedAt !== null) throw new ValidationError("La categoría no existe");
+    const now = nowIso();
+    const next: Category = { ...current, color, updatedAt: now };
+    await db.categories.put(next);
+    await enqueue(db, "category", next.id, "update", next, now);
+    return next;
   });
 }
 
@@ -176,14 +195,21 @@ function assertRate(currency: CurrencyCode, rate: number | undefined): void {
   if (rate < MIN_RATE || rate > MAX_RATE) throw new ValidationError("La cotización está fuera de rango");
 }
 
+/** Para gastos NUEVOS: la moneda debe ser integrada o una personalizada activa (las archivadas solo sirven para el historial). */
+async function assertCurrencyUsable(db: GastosDB, code: CurrencyCode): Promise<void> {
+  if (isCurrencyCode(code)) return;
+  const row = await db.custom_currencies.get(code);
+  if (!row || row.deletedAt !== null) throw new ValidationError("Moneda no disponible: está archivada o no existe");
+}
+
 export async function createExpense(db: GastosDB, input: ExpenseInput): Promise<Expense> {
   const description = cleanName(input.description, "La descripción");
   assertAmount(input.amount);
   assertRate(input.currency, input.rateToBase);
-  if (!(input.currency in CURRENCIES)) throw new ValidationError("Moneda no soportada");
 
   return db.transaction("rw", allTables(db), async () => {
     await assertCategoryPair(db, input.categoryId, input.subcategoryId);
+    await assertCurrencyUsable(db, input.currency);
     const amount = roundToCurrency(input.amount, input.currency);
     const snapshot = asValidation(() => buildFxSnapshot(amount, input.currency, input.rateToBase));
     const now = nowIso();
@@ -219,6 +245,7 @@ export function updateExpense(db: GastosDB, id: EntityId, edit: ExpenseEdit): Pr
     await assertCategoryPair(db, categoryId, subcategoryId);
 
     const currency = edit.currency ?? current.currency;
+    if (currency !== current.currency) await assertCurrencyUsable(db, currency);
     if (edit.amount !== undefined) assertAmount(edit.amount);
     if (currency !== current.currency) assertRate(currency, edit.rateToBase);
     if (edit.rateToBase !== undefined) assertRate(currency, edit.rateToBase);
@@ -292,4 +319,77 @@ export async function removeBudget(db: GastosDB, categoryId: EntityId | null): P
     await db.budgets.put(next);
     await enqueue(db, "budget", next.id, "delete", budgetPayload(next), now);
   });
+}
+
+// ---------- Monedas personalizadas ----------
+
+export interface CurrencyInput {
+  code: string;
+  name: string;
+  symbol: string;
+  flag: string;
+  /** 0 (sin decimales) a 4. Se fija al crear: los gastos ya cargados se redondearon con ese valor. */
+  decimals?: number;
+}
+
+/** Normaliza lo que escribió el usuario a un código válido (`Dólar físico` -> `DOLARFISICO`). */
+export function suggestCurrencyCode(name: string): string {
+  const base = name.normalize("NFD").replace(/\p{Diacritic}/gu, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return (/^[A-Z]/.test(base) ? base : `X${base}`).slice(0, 10).padEnd(3, "X");
+}
+
+/**
+ * Crea una moneda personalizada. Si el código pertenece a una archivada, la reactiva (conserva sus decimales).
+ * Nunca toca gastos existentes.
+ */
+export async function createCustomCurrency(db: GastosDB, input: CurrencyInput): Promise<CustomCurrency> {
+  const code = input.code.trim().toUpperCase();
+  const name = cleanName(input.name, "El nombre de la moneda");
+  const symbol = input.symbol.trim();
+  const flag = input.flag.trim();
+  if (!CURRENCY_CODE_RE.test(code)) throw new ValidationError("El código debe tener 3 a 10 letras o números y empezar con una letra");
+  if (isCurrencyCode(code)) throw new ValidationError("Ese código ya lo usa una moneda integrada");
+  if (name.length > 40) throw new ValidationError("El nombre es demasiado largo (máximo 40)");
+  if (symbol === "" || symbol.length > 6) throw new ValidationError("El símbolo debe tener entre 1 y 6 caracteres");
+  if (flag === "" || flag.length > 16) throw new ValidationError("Elegí una bandera o ícono");
+  const decimals = input.decimals ?? 2;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 4) throw new ValidationError("Los decimales van de 0 a 4");
+
+  return db.transaction("rw", allTables(db), async () => {
+    const existing = await db.custom_currencies.get(code);
+    if (existing && existing.deletedAt === null) throw new ValidationError("Ya tenés una moneda con ese código");
+    const now = nowIso();
+    const row: CustomCurrency = {
+      code,
+      name,
+      symbol,
+      flag,
+      decimals: existing?.decimals ?? decimals,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+    await db.custom_currencies.put(row);
+    await enqueue(db, "currency", code, existing ? "update" : "create", row, now);
+    return row;
+  });
+}
+
+/**
+ * "Eliminar" = archivar: la moneda deja de ofrecerse para gastos nuevos, pero los gastos históricos, sus snapshots
+ * y la última cotización se conservan intactos (y siguen mostrándose con su nombre y bandera).
+ */
+export function archiveCustomCurrency(db: GastosDB, code: CurrencyCode): Promise<void> {
+  return db.transaction("rw", allTables(db), async () => {
+    const current = await db.custom_currencies.get(code);
+    if (!current || current.deletedAt !== null) return;
+    const now = nowIso();
+    const next: CustomCurrency = { ...current, updatedAt: now, deletedAt: now };
+    await db.custom_currencies.put(next);
+    await enqueue(db, "currency", code, "delete", next, now);
+  });
+}
+
+export async function loadCustomCurrencies(db: GastosDB): Promise<CustomCurrency[]> {
+  return (await db.custom_currencies.toArray()).sort((a, b) => a.name.localeCompare(b.name, "es"));
 }

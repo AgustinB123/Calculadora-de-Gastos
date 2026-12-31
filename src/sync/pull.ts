@@ -1,7 +1,6 @@
 import { and, asc, eq, gte } from "drizzle-orm";
-import { budgets, categories, expenses, fxRates, subcategories } from "@/db/schema";
+import { budgets, categories, customCurrencies, expenses, fxRates, subcategories } from "@/db/schema";
 import type { AppDb } from "@/db/types";
-import type { CurrencyCode } from "@/domain";
 import type { PullResponse } from "./protocol";
 import { getQuota } from "./quota";
 import { toIsoTimestamp } from "./timestamps";
@@ -25,12 +24,13 @@ export async function pullData(db: AppDb, userId: string, since: string | null, 
   const mine = <T extends { userId: unknown; updatedAt: unknown }>(table: T) =>
     since === null ? eq(table.userId as never, userId) : and(eq(table.userId as never, userId), gte(table.updatedAt as never, since));
 
-  const [cats, subs, exps, fx, buds] = await Promise.all([
+  const [cats, subs, exps, fx, buds, cur] = await Promise.all([
     db.select().from(categories).where(mine(categories)),
     db.select().from(subcategories).where(mine(subcategories)),
     db.select().from(expenses).where(mine(expenses)).orderBy(asc(expenses.updatedAt), asc(expenses.id)).limit(limit + 1),
     db.select().from(fxRates).where(mine(fxRates)),
     db.select().from(budgets).where(mine(budgets)),
+    db.select().from(customCurrencies).where(mine(customCurrencies)),
   ]);
 
   const hasMore = exps.length > limit;
@@ -38,7 +38,17 @@ export async function pullData(db: AppDb, userId: string, since: string | null, 
   const last = page[page.length - 1];
 
   return {
-    categories: cats.map((c) => ({ id: c.id, name: c.name, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), deletedAt: isoOrNull(c.deletedAt) })),
+    categories: cats.map((c) => ({ id: c.id, name: c.name, color: c.color, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), deletedAt: isoOrNull(c.deletedAt) })),
+    customCurrencies: cur.map((c) => ({
+      code: c.code,
+      name: c.name,
+      symbol: c.symbol,
+      flag: c.flag,
+      decimals: c.decimals,
+      createdAt: iso(c.createdAt),
+      updatedAt: iso(c.updatedAt),
+      deletedAt: isoOrNull(c.deletedAt),
+    })),
     subcategories: subs.map((s) => ({
       id: s.id,
       categoryId: s.categoryId,
@@ -52,7 +62,7 @@ export async function pullData(db: AppDb, userId: string, since: string | null, 
       description: e.description,
       categoryId: e.categoryId,
       subcategoryId: e.subcategoryId,
-      currency: e.currency as CurrencyCode,
+      currency: e.currency,
       amount: e.amount,
       fxToBaseSnapshot: e.fxToBaseSnapshot,
       baseAmountSnapshot: e.baseAmountSnapshot,

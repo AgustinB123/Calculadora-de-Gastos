@@ -1,7 +1,7 @@
-import type { CurrencyCode } from "@/domain/currency";
+import type { CurrencyCode, CustomCurrency } from "@/domain/currency";
 import type { FxRate, IsoTimestamp, SyncEntity, SyncOperation, SyncStatus } from "@/domain/types";
 
-export type { FxRate };
+export type { FxRate, CustomCurrency };
 
 /** IDs generados en el cliente (UUID) para permitir crear offline sin colisiones. */
 export type EntityId = string;
@@ -16,6 +16,8 @@ interface Syncable {
 
 export interface Category extends Syncable {
   name: string;
+  /** `#rrggbb` pastel asignado al crearla. Ausente en categorías anteriores (se deriva del id). */
+  color?: string | null;
 }
 
 export interface Subcategory extends Syncable {

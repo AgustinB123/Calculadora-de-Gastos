@@ -1,4 +1,4 @@
-import { BASE_CURRENCY, CURRENCY_CODES, MAX_RATE, MIN_RATE, roundToCurrency, type CurrencyCode } from "./currency";
+import { BASE_CURRENCY, activeCurrencyCodes, MAX_RATE, MIN_RATE, roundToCurrency, type CurrencyCode } from "./currency";
 import type { FxOverrides, FxRate, FxRates, IsoTimestamp } from "./types";
 
 export type RateSource = "base" | "override" | "memory";
@@ -95,7 +95,7 @@ export function convertToAll(
   overrides: FxOverrides = {},
 ): Partial<Record<CurrencyCode, number>> {
   const out: Partial<Record<CurrencyCode, number>> = {};
-  for (const to of CURRENCY_CODES) {
+  for (const to of activeCurrencyCodes()) {
     try {
       out[to] = convert(amount, from, to, rates, overrides).result;
     } catch (error) {

@@ -128,7 +128,7 @@ describe("respaldo: archivos inválidos se rechazan sin escribir nada", () => {
   });
 
   it("monto negativo, moneda desconocida o fecha inválida", async () => {
-    for (const patch of [{ amount: -5 }, { currency: "XXX" }, { spentAt: "mañana" }]) {
+    for (const patch of [{ amount: -5 }, { currency: "usd" }, { spentAt: "mañana" }]) {
       const f = await valid();
       Object.assign(f.data.expenses[0], patch);
       expect(() => parseBackup(JSON.stringify(f))).toThrow(BackupError);

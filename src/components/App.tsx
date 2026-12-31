@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession } from "@/offline/hooks";
+import { useCustomCurrencies, useSession } from "@/offline/hooks";
 import { startSyncWorker } from "@/offline/sync-worker";
 import { startInstallListener } from "@/pwa/install";
 import { CheckDraw, Scene } from "./art";
@@ -10,7 +10,9 @@ import { QuotaNotice } from "./QuotaBadge";
 import { BackupPanel } from "./BackupPanel";
 import { BudgetAlerts } from "./BudgetAlerts";
 import { BudgetsPanel } from "./BudgetsPanel";
-import { Converter } from "./Converter";
+import { CategoriesPanel } from "./CategoriesPanel";
+import { CurrenciesTab } from "./CurrenciesTab";
+import { FriendsPanel } from "./FriendsPanel";
 import { Dashboard } from "./Dashboard";
 import { ExpenseForm } from "./ExpenseForm";
 import { History } from "./History";
@@ -22,7 +24,8 @@ const TABS = [
   { id: "add", label: "Cargar" },
   { id: "history", label: "Historial" },
   { id: "summary", label: "Resumen" },
-  { id: "convert", label: "Convertir" },
+  { id: "fx", label: "Monedas" },
+  { id: "friends", label: "Amigos" },
   { id: "more", label: "Más" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -52,6 +55,7 @@ export function App() {
   const [saved, setSaved] = useState(false);
 
   const session = useSession();
+  useCustomCurrencies(); // carga las monedas personalizadas en el registro del dominio antes de mostrar montos
 
   useEffect(() => startSyncWorker(), []);
   useEffect(() => startInstallListener(), []);
@@ -85,10 +89,12 @@ export function App() {
         )}
         {tab === "history" && <History />}
         {tab === "summary" && <Dashboard />}
-        {tab === "convert" && <Converter />}
+        {tab === "fx" && <CurrenciesTab />}
+        {tab === "friends" && <FriendsPanel />}
         {tab === "more" && (
           <div className="space-y-5">
             <AccountPanel />
+            <CategoriesPanel />
             <BudgetsPanel />
             <BackupPanel />
             <SyncPanel />
@@ -98,10 +104,10 @@ export function App() {
       </main>
       </div>
       <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <div className="relative mx-auto grid max-w-md grid-cols-5">
+        <div className="relative mx-auto grid max-w-md grid-cols-6">
           <span
             aria-hidden="true"
-            className="nav-indicator absolute top-0 h-0.5 w-1/5 px-3"
+            className="nav-indicator absolute top-0 h-0.5 w-1/6 px-3"
             style={{ transform: `translateX(${TABS.findIndex((t) => t.id === tab) * 100}%)` }}
           >
             <span className="block h-full rounded-full bg-gold shadow-[0_0_10px_rgb(244_200_79/0.7)]" />
@@ -111,7 +117,7 @@ export function App() {
               key={t.id}
               onClick={() => setTab(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
-              className={`py-3.5 text-sm font-semibold transition-colors ${tab === t.id ? "text-gold" : "text-muted"}`}
+              className={`py-3.5 text-[13px] font-semibold transition-colors ${tab === t.id ? "text-gold" : "text-muted"}`}
             >
               {t.label}
             </button>

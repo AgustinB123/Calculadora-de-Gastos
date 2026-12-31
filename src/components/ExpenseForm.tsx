@@ -3,8 +3,7 @@
 import { useMemo, useState } from "react";
 import {
   BASE_CURRENCY,
-  CURRENCIES,
-  CURRENCY_CODES,
+  currencyInfo,
   currencyLabel,
   type CurrencyCode,
   formatDate,
@@ -18,7 +17,7 @@ import {
   toLocalInput,
 } from "@/domain";
 import { getLocalDb } from "@/offline/db";
-import { useCategories, useFxRates, useSubcategories } from "@/offline/hooks";
+import { useActiveCurrencyCodes, useCategories, useFxRates, useSubcategories } from "@/offline/hooks";
 import { createCategory, createExpense, createSubcategory, updateExpense, ValidationError } from "@/offline/repo";
 import type { Expense } from "@/offline/types";
 import { DecimalInput } from "./DecimalInput";
@@ -34,6 +33,7 @@ interface Props {
 export function ExpenseForm({ expense, onDone }: Props) {
   const rates = useFxRates();
   const categories = useCategories();
+  const currencyCodes = useActiveCurrencyCodes();
 
   const [amount, setAmount] = useState(expense ? String(expense.amount) : "");
   const [currency, setCurrency] = useState<CurrencyCode>(expense?.currency ?? BASE_CURRENCY);
@@ -133,7 +133,8 @@ export function ExpenseForm({ expense, onDone }: Props) {
             value={currency}
             onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
           >
-            {CURRENCY_CODES.map((code) => (
+            {/* Una moneda archivada solo aparece al editar un gasto que ya la usaba */}
+            {(expense && !currencyCodes.includes(expense.currency) ? [...currencyCodes, expense.currency] : currencyCodes).map((code) => (
               <option key={code} value={code}>{currencyLabel(code)}</option>
             ))}
           </select>
@@ -157,7 +158,7 @@ export function ExpenseForm({ expense, onDone }: Props) {
           />
           <p className="mt-1 text-xs text-muted">
             {lastRate === null
-              ? `Todavía no hay cotización guardada para ${CURRENCIES[currency].name}.`
+              ? `Todavía no hay cotización guardada para ${currencyInfo(currency).name}.`
               : `Última usada: ${formatRate(lastRate)}${rates?.[currency] ? ` (${formatDate(rates[currency]!.updatedAt)})` : ""}. Si la cambiás, solo afecta a este gasto y a la memoria futura.`}
           </p>
         </div>

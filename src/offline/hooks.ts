@@ -1,11 +1,11 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useMemo, useSyncExternalStore } from "react";
-import { evaluateBudgets, type Quota, expensesInMonth, ratesFromList, type BudgetProgress, type FxRates, type Month } from "@/domain";
+import { activeCurrencyCodes, CURRENCY_CODES, evaluateBudgets, registerCustomCurrencies, type CustomCurrency, type Quota, expensesInMonth, ratesFromList, type BudgetProgress, type FxRates, type Month } from "@/domain";
 import { getLocalDb } from "./db";
 import { getQuotaState, subscribeQuota } from "./quota";
 import { getSession, subscribeSession, type SessionState } from "./session";
 import { getSyncState, subscribeSyncState, type SyncUiState } from "./sync-worker";
-import type { Budget, Category, Expense, Subcategory, SyncQueueItem } from "./types";
+import type { Budget, Category, Expense, FxRate, Subcategory, SyncQueueItem } from "./types";
 
 /** Todos devuelven `undefined` mientras cargan (y en el render del servidor). */
 
@@ -32,6 +32,11 @@ export function useSubcategories(categoryId: string | null): Subcategory[] | und
 
 export function useFxRates(): FxRates | undefined {
   return useLiveQuery(async () => ratesFromList(await getLocalDb().fx_rates.toArray()));
+}
+
+/** Todas las cotizaciones guardadas (para análisis). */
+export function useFxRatesList(): FxRate[] | undefined {
+  return useLiveQuery(() => getLocalDb().fx_rates.toArray());
 }
 
 export function useQueueCounts(): { pending: number; error: number } | undefined {
@@ -78,4 +83,26 @@ export function useBudgetProgress(month: Month): BudgetProgress[] | undefined {
 
 export function useQuota(): Quota | null {
   return useSyncExternalStore(subscribeQuota, getQuotaState, getQuotaState);
+}
+
+/**
+ * Monedas personalizadas (incluye archivadas). Además mantiene al día el registro del dominio (`currencyInfo`,
+ * `formatMoney`, `roundToCurrency`): se actualiza dentro de la consulta, antes de que los componentes re-rendericen.
+ */
+export function useCustomCurrencies(): CustomCurrency[] | undefined {
+  return useLiveQuery(async () => {
+    const list = (await getLocalDb().custom_currencies.toArray()).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    registerCustomCurrencies(list);
+    return list;
+  });
+}
+
+/** Códigos que se pueden elegir para un gasto NUEVO: integradas + personalizadas activas (referencia estable entre renders). */
+export function useActiveCurrencyCodes(): string[] {
+  return (
+    useLiveQuery(async () => {
+      registerCustomCurrencies(await getLocalDb().custom_currencies.toArray());
+      return activeCurrencyCodes();
+    }) ?? CURRENCY_CODES
+  );
 }

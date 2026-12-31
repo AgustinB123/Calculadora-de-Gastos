@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -15,12 +16,18 @@ import {
 // Imports relativos: drizzle-kit no resuelve el alias "@/".
 import { SYNC_ENTITIES, SYNC_OPERATIONS, SYNC_STATUSES } from "../domain/types";
 
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array | string }>({
+  dataType: () => "bytea",
+  toDriver: (value) => value,
+  fromDriver: (value) => (typeof value === "string" ? Buffer.from(value.replace(/^\\x/, ""), "hex") : Buffer.from(value)),
+});
+
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "string", precision: 3 });
 const money = (name: string) => numeric(name, { precision: 20, scale: 4, mode: "number" });
 const rate = (name: string) => numeric(name, { precision: 20, scale: 8, mode: "number" });
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
-/** Código ISO-4217 en mayúsculas. La lista cerrada vive en el dominio; la DB solo valida el formato (extensible). */
-const CURRENCY_FORMAT = sql.raw(`~ '^[A-Z]{3}$'`);
+/** Código de moneda: 3 a 10 caracteres (letras mayúsculas y dígitos, empezando por letra). Cubre ISO-4217 y las personalizadas. */
+const CURRENCY_FORMAT = sql.raw(`~ '^[A-Z][A-Z0-9]{2,9}$'`);
 
 /** Usuario "legacy": dueño provisorio de los datos creados antes de existir las cuentas (lo reclama el primer registro). */
 export const LEGACY_USER_ID = "00000000-0000-0000-0000-000000000000";
@@ -80,8 +87,11 @@ export const categories = pgTable(
     ...syncable,
     ...owner,
     name: text("name").notNull(),
+    /** `#rrggbb` pastel asignado automáticamente (null en categorías anteriores: el cliente deriva uno del id). */
+    color: text("color"),
   },
   (t) => [
+    check("categories_color_format", sql`${t.color} is null or ${t.color} ~ '^#[0-9a-fA-F]{6}$'`),
     check("categories_name_not_blank", sql`length(btrim(${t.name})) > 0`),
     uniqueIndex("categories_name_active_uq").on(t.userId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
   ],
@@ -211,5 +221,97 @@ export const budgets = pgTable(
     primaryKey({ columns: [t.userId, t.scope] }),
     check("budgets_limit_positive", sql`${t.monthlyLimit} > 0`),
     check("budgets_scope_matches", sql`(${t.categoryId} is null and ${t.scope} = 'global') or ${t.scope} = ${t.categoryId}::text`),
+  ],
+);
+
+/** Monedas personalizadas del usuario ("Dólar físico"…). `deleted_at` = archivada: los gastos históricos siguen refiriéndola. */
+export const customCurrencies = pgTable(
+  "custom_currencies",
+  {
+    ...owner,
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    symbol: text("symbol").notNull(),
+    flag: text("flag").notNull(),
+    decimals: integer("decimals").notNull().default(2),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.code] }),
+    check("custom_currencies_code_format", sql`${t.code} ${CURRENCY_FORMAT}`),
+    check("custom_currencies_decimals", sql`${t.decimals} between 0 and 4`),
+    check("custom_currencies_name_not_blank", sql`length(btrim(${t.name})) > 0`),
+  ],
+);
+
+// ---------- Gastos compartidos (módulo online "Sesión de amigos") ----------
+
+/** Un gasto que `creator` pagó y reparte entre otros usuarios. Solo lo ven el creador y quienes tienen una parte. */
+export const sharedExpenses = pgTable(
+  "shared_expenses",
+  {
+    id: uuid("id").primaryKey(),
+    creatorId: uuid("creator_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    totalAmount: money("total_amount").notNull(),
+    currency: text("currency").notNull(),
+    /** Alias / CBU / dato de transferencia para que le paguen. */
+    paymentInfo: text("payment_info").notNull(),
+    spentAt: ts("spent_at").notNull().defaultNow(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("shared_expenses_currency_format", sql`${t.currency} ${CURRENCY_FORMAT}`),
+    check("shared_expenses_total_positive", sql`${t.totalAmount} > 0`),
+    index("shared_expenses_creator_idx").on(t.creatorId, t.createdAt),
+  ],
+);
+
+export const SHARE_STATUSES = ["pending", "marked_paid", "paid"] as const;
+
+/** Parte que debe un participante. Estados: pending -> marked_paid (el deudor avisa) -> paid (el acreedor confirma). */
+export const sharedShares = pgTable(
+  "shared_shares",
+  {
+    id: uuid("id").primaryKey(),
+    expenseId: uuid("expense_id")
+      .notNull()
+      .references(() => sharedExpenses.id, { onDelete: "cascade" }),
+    debtorId: uuid("debtor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    status: text("status").notNull().default("pending"),
+    markedPaidAt: ts("marked_paid_at"),
+    confirmedAt: ts("confirmed_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("shared_shares_expense_debtor_uq").on(t.expenseId, t.debtorId),
+    check("shared_shares_amount_positive", sql`${t.amount} > 0`),
+    check("shared_shares_status_valid", sql`${t.status} in (${inList(SHARE_STATUSES)})`),
+    index("shared_shares_debtor_idx").on(t.debtorId, t.createdAt),
+  ],
+);
+
+/** Comprobante de pago (imagen ya comprimida por el cliente) guardado en Postgres: sin servicio externo de archivos. */
+export const paymentProofs = pgTable(
+  "payment_proofs",
+  {
+    shareId: uuid("share_id")
+      .primaryKey()
+      .references(() => sharedShares.id, { onDelete: "cascade" }),
+    mime: text("mime").notNull(),
+    size: integer("size").notNull(),
+    data: bytea("data").notNull(),
+    uploadedAt: ts("uploaded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("payment_proofs_mime_valid", sql`${t.mime} in ('image/jpeg', 'image/png', 'image/webp')`),
+    check("payment_proofs_size", sql`${t.size} between 1 and 2097152`),
   ],
 );

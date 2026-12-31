@@ -1,7 +1,7 @@
-import { BASE_CURRENCY, CURRENCIES, type CurrencyCode } from "./currency";
+import { BASE_CURRENCY, currencyInfo, type CurrencyCode } from "./currency";
 
 export function formatMoney(amount: number, currency: CurrencyCode): string {
-  const { decimals } = CURRENCIES[currency];
+  const { decimals } = currencyInfo(currency);
   const number = new Intl.NumberFormat("es-AR", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,

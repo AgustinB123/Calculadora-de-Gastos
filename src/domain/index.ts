@@ -9,3 +9,6 @@ export * from "./csv";
 export * from "./period";
 export * from "./reports";
 export * from "./quota";
+export * from "./palette";
+export * from "./split";
+export * from "./fxanalysis";

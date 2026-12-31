@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { rowsOf, type AppDb } from "./types";
 
-const EXPECTED_TABLES = ["categories", "subcategories", "expenses", "fx_rates", "sync_queue", "entity_aliases", "users", "sessions", "rate_limits", "budgets"] as const;
+const EXPECTED_TABLES = ["categories", "subcategories", "expenses", "fx_rates", "sync_queue", "entity_aliases", "users", "sessions", "rate_limits", "budgets", "custom_currencies", "shared_expenses", "shared_shares", "payment_proofs"] as const;
 
 export interface SchemaStatus {
   ok: boolean;
@@ -26,6 +26,9 @@ export async function checkSchema(db: AppDb): Promise<SchemaStatus> {
   }
   if (!present.has("users") && present.has("entity_aliases")) {
     problems.push("faltan las cuentas de usuario: falta la migración 0003");
+  }
+  if (present.has("users") && !present.has("custom_currencies")) {
+    problems.push("faltan monedas personalizadas, colores y gastos compartidos: falta la migración 0004");
   }
   if (missingTables.length > 0) problems.push(`faltan tablas: ${missingTables.join(", ")}`);
   return { ok: problems.length === 0, missingTables, problems };

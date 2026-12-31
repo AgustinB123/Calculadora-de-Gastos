@@ -61,3 +61,26 @@ export async function readJson(request: Request, maxBytes = MAX_JSON_BYTES): Pro
     return { ok: false, status: 400, error: "invalid_json" };
   }
 }
+
+export type BytesResult = { ok: true; value: Uint8Array } | { ok: false; status: 413; error: string };
+
+/** Lee un cuerpo binario con tope de tamaño real (corta apenas se excede, sin fiarse de Content-Length). */
+export async function readBytes(request: Request, maxBytes: number): Promise<BytesResult> {
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) return { ok: false, status: 413, error: "payload_too_large" };
+  const reader = request.body?.getReader();
+  if (!reader) return { ok: true, value: new Uint8Array(0) };
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return { ok: false, status: 413, error: "payload_too_large" };
+    }
+    chunks.push(value);
+  }
+  return { ok: true, value: new Uint8Array(Buffer.concat(chunks)) };
+}

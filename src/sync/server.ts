@@ -2,7 +2,7 @@ import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
 import type { AppDb, AppTx } from "@/db/types";
-import { BASE_CURRENCY, isSnapshotConsistent, quotaExceededMessage, SYNC_ENTITY_RANK, type IsoTimestamp } from "@/domain";
+import { BASE_CURRENCY, isCurrencyCode, isSnapshotConsistent, quotaExceededMessage, SYNC_ENTITY_RANK, type IsoTimestamp } from "@/domain";
 import {
   opIdProbe,
   syncOpSchema,
@@ -15,7 +15,7 @@ import { pgCode } from "./errors";
 import { getQuota, lockUserQuota } from "./quota";
 import { toIsoTimestamp } from "./timestamps";
 
-const { categories, subcategories, expenses, fxRates, syncQueue, entityAliases, budgets } = schema;
+const { categories, subcategories, expenses, fxRates, syncQueue, entityAliases, budgets, customCurrencies } = schema;
 
 /** Cualquier driver de Drizzle para Postgres con transacciones (Neon WebSocket en prod, PGlite en tests). */
 export type SyncDb = AppDb;
@@ -102,14 +102,25 @@ async function applyCategory(tx: Tx, userId: string, op: Of<"category">): Promis
 
   const [row] = await tx
     .insert(categories)
-    .values({ id: aliased, userId, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt, deletedAt: p.deletedAt })
+    .values({ id: aliased, userId, name: p.name, color: p.color ?? null, createdAt: p.createdAt, updatedAt: p.updatedAt, deletedAt: p.deletedAt })
     .onConflictDoUpdate({
       target: categories.id,
-      set: { name: p.name, updatedAt: p.updatedAt, deletedAt: p.deletedAt },
+      set: { name: p.name, color: p.color ?? null, updatedAt: p.updatedAt, deletedAt: p.deletedAt },
       setWhere: and(eq(categories.userId, userId), lww(categories.updatedAt, categories.deletedAt, p)),
     })
     .returning({ updatedAt: categories.updatedAt });
   return applied(row);
+}
+
+/** Una moneda personalizada debe existir (activa o archivada) para este usuario antes de usarla en cotizaciones o gastos. */
+async function requireCurrency(tx: Tx, userId: string, code: string): Promise<void> {
+  if (isCurrencyCode(code)) return;
+  const [row] = await tx
+    .select({ code: customCurrencies.code })
+    .from(customCurrencies)
+    .where(and(eq(customCurrencies.userId, userId), eq(customCurrencies.code, code)))
+    .limit(1);
+  if (!row) throw new OpError("La moneda personalizada no existe en el servidor");
 }
 
 async function requireCategory(tx: Tx, userId: string, id: string): Promise<void> {
@@ -170,6 +181,7 @@ async function applyExpense(tx: Tx, userId: string, op: Of<"expense">): Promise<
   assertConsistent(op, p.deletedAt, p.id);
 
   if (p.currency === BASE_CURRENCY && p.fxToBaseSnapshot !== 1) throw new OpError("La moneda base debe tener cotización 1");
+  await requireCurrency(tx, userId, p.currency);
   if (!isSnapshotConsistent(p.amount, p.fxToBaseSnapshot, p.baseAmountSnapshot)) {
     throw new OpError("El snapshot de cotización es inconsistente con el monto");
   }
@@ -225,6 +237,7 @@ async function applyFxRate(tx: Tx, userId: string, op: Of<"fx_rate">): Promise<O
   const p = op.payload;
   if (op.entityId !== p.currency) throw new OpError("entityId no coincide con el payload");
   if (p.currency === BASE_CURRENCY) throw new OpError("La moneda base no tiene cotización");
+  await requireCurrency(tx, userId, p.currency);
 
   const [row] = await tx
     .insert(fxRates)
@@ -235,6 +248,25 @@ async function applyFxRate(tx: Tx, userId: string, op: Of<"fx_rate">): Promise<O
       setWhere: lww(fxRates.updatedAt, null, p),
     })
     .returning({ updatedAt: fxRates.updatedAt });
+  return applied(row);
+}
+
+async function applyCurrency(tx: Tx, userId: string, op: Of<"currency">): Promise<Outcome> {
+  const p = op.payload;
+  if (op.entityId !== p.code) throw new OpError("entityId no coincide con el payload");
+  if (op.operation === "delete" && p.deletedAt === null) throw new OpError("Un borrado requiere deletedAt");
+  if (isCurrencyCode(p.code)) throw new OpError("Ese código está reservado para una moneda integrada");
+
+  // Los decimales no cambian una vez creada: los gastos históricos se redondearon con ellos.
+  const [row] = await tx
+    .insert(customCurrencies)
+    .values({ userId, code: p.code, name: p.name, symbol: p.symbol, flag: p.flag, decimals: p.decimals, createdAt: p.createdAt, updatedAt: p.updatedAt, deletedAt: p.deletedAt })
+    .onConflictDoUpdate({
+      target: [customCurrencies.userId, customCurrencies.code],
+      set: { name: p.name, symbol: p.symbol, flag: p.flag, updatedAt: p.updatedAt, deletedAt: p.deletedAt },
+      setWhere: lww(customCurrencies.updatedAt, customCurrencies.deletedAt, p),
+    })
+    .returning({ updatedAt: customCurrencies.updatedAt });
   return applied(row);
 }
 
@@ -294,6 +326,8 @@ async function applyOne(tx: Tx, userId: string, op: SyncOp): Promise<Outcome> {
       return applyExpense(tx, userId, op);
     case "fx_rate":
       return applyFxRate(tx, userId, op);
+    case "currency":
+      return applyCurrency(tx, userId, op);
   }
 }
 

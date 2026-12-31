@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from "dexie";
-import type { Budget, Category, Expense, FxRate, Subcategory, SyncQueueItem } from "./types";
+import type { Budget, Category, CustomCurrency, Expense, FxRate, Subcategory, SyncQueueItem } from "./types";
 
 export class GastosDB extends Dexie {
   expenses!: EntityTable<Expense, "id">;
@@ -8,6 +8,7 @@ export class GastosDB extends Dexie {
   fx_rates!: EntityTable<FxRate, "currency">;
   sync_queue!: EntityTable<SyncQueueItem, "opId">;
   budgets!: EntityTable<Budget, "id">;
+  custom_currencies!: EntityTable<CustomCurrency, "code">;
 
   constructor(name = "gastos-db") {
     super(name);
@@ -21,6 +22,8 @@ export class GastosDB extends Dexie {
     });
     // v2: solo se agrega `budgets`; las demás tablas y sus datos no se tocan.
     this.version(2).stores({ budgets: "id" });
+    // v3: monedas personalizadas (las archivadas conservan la fila con `deletedAt`).
+    this.version(3).stores({ custom_currencies: "code, deletedAt" });
   }
 }
 
