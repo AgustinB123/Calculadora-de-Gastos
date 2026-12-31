@@ -1,6 +1,6 @@
 import { setQuotaState } from "./quota";
 import { quotaSchema } from "@/sync/protocol";
-import { clearOwner, hasUnsyncedChanges, ownerConflict, setOwner, wipeLocalData } from "./account";
+import { clearOwner, getOwner, hasUnsyncedChanges, ownerConflict, setOwner, wipeLocalData } from "./account";
 
 /**
  * Estado de la sesión del servidor.
@@ -86,6 +86,9 @@ export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<S
       const quota = quotaSchema.safeParse(body.quota);
       setQuotaState(email && quota.success ? quota.data : null);
       if (email && quota.success) store()?.setItem(QUOTA_KEY, JSON.stringify(quota.data));
+      // Misma sesión (misma cookie) con otro correo: lo cambiaron desde otro dispositivo. Se acompaña el dueño local.
+      const previous = getCachedSession();
+      if (email && previous && previous !== email && getOwner() === previous.toLowerCase()) setOwner(email);
       set(email ? { status: "user", email, role: body.user?.role === "admin" ? "admin" : "user" } : { status: "anonymous" });
     } else if (response.status === 401) {
       set({ status: "anonymous" });
@@ -96,6 +99,13 @@ export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<S
     set({ status: "offline", email: getCachedSession() });
   }
   return state;
+}
+
+/** El correo de esta misma sesión cambió (acá o desde otro dispositivo): se actualiza el dueño local para no tomarlo por otra cuenta. */
+export function applyEmailChange(newEmail: string): void {
+  setOwner(newEmail);
+  if (state.status === "user") set({ ...state, email: newEmail });
+  else cacheSession(newEmail);
 }
 
 export type AuthMode = "login" | "register";

@@ -7,6 +7,7 @@ import { startInstallListener } from "@/pwa/install";
 import { CheckDraw, Scene } from "./art";
 import { AccountPanel } from "./AccountPanel";
 import { AdminPanel } from "./AdminPanel";
+import { ProfilePanel } from "./ProfilePanel";
 import { QuotaNotice } from "./QuotaBadge";
 import { BackupPanel } from "./BackupPanel";
 import { BudgetAlerts } from "./BudgetAlerts";
@@ -93,6 +94,7 @@ export function App() {
         {tab === "more" && (
           <div className="space-y-5">
             <AccountPanel />
+            {(session.status === "user" || session.status === "restoring") && <ProfilePanel />}
             {session.status === "user" && session.role === "admin" && <AdminPanel />}
             <CategoriesPanel />
             <BudgetsPanel />

@@ -25,9 +25,13 @@ interface Data {
   created: CreatedExpenseView[];
   owed: OwedShareView[];
 }
+const fullName = (u: { firstName?: string; lastName?: string }) => [u.firstName, u.lastName].filter((x) => x && x !== "-").join(" ");
+
 interface Found {
   id: string;
   email: string;
+  firstName?: string;
+  lastName?: string;
 }
 
 const ERRORS: Record<string, string> = {
@@ -317,6 +321,8 @@ function OwedCard({ share: s, onAct }: { share: OwedShareView; onAct: (id: strin
 interface Person {
   id: string;
   email: string;
+  firstName?: string;
+  lastName?: string;
   amount: string;
   /** Con un pago pendiente de aprobación o saldado: no se puede quitar ni cambiar su monto. */
   locked: boolean;
@@ -441,13 +447,13 @@ function SharedForm({ expense, onDone }: { expense?: CreatedExpenseView; onDone:
       <RatesEditor required={required} extras={extras} setExtras={setExtras} values={rateValues} setValues={setRateValues} memory={memory} />
 
       <div className="space-y-2">
-        <label className={labelClass} htmlFor="sh-search">{editing ? "Sumar amigos (buscá por correo)" : "Agregar amigos (buscá por correo)"}</label>
+        <label className={labelClass} htmlFor="sh-search">{editing ? "Sumar amigos (buscá por nombre, apellido o correo)" : "Agregar amigos (buscá por nombre, apellido o correo)"}</label>
         <input id="sh-search" type="search" className={inputClass} placeholder="Escribí al menos 3 letras…" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim().length < 3) setResults([]); }} />
         {query.trim().length >= 3 && (
           <ul className="space-y-1">
             {results.filter((u) => !people.some((p) => p.id === u.id)).map((u) => (
               <li key={u.id}>
-                <button type="button" className={`${ghostBtn} w-full text-left`} onClick={() => { setPeople((p) => [...p, { ...u, amount: "", locked: false }]); setQuery(""); setResults([]); }}>+ {u.email}</button>
+                <button type="button" className={`${ghostBtn} w-full text-left`} onClick={() => { setPeople((p) => [...p, { ...u, amount: "", locked: false }]); setQuery(""); setResults([]); }}>+ {fullName(u) ? `${fullName(u)} · ` : ""}{u.email}</button>
               </li>
             ))}
             {results.length === 0 && <li className="text-xs text-muted">Sin resultados. Tu amigo tiene que tener cuenta.</li>}
@@ -470,7 +476,7 @@ function SharedForm({ expense, onDone }: { expense?: CreatedExpenseView; onDone:
         <ul className="space-y-2">
           {people.map((p, i) => (
             <li key={p.id} className="flex items-center gap-2 rounded-lg bg-surface-2 p-2 text-sm">
-              <span className="min-w-0 flex-1 break-all">{p.email}{p.locked && <span className="ml-1 text-xs text-yellow">🔒 pago en curso</span>}</span>
+              <span className="min-w-0 flex-1 break-all">{fullName(p) ? `${fullName(p)} · ` : ""}{p.email}{p.locked && <span className="ml-1 text-xs text-yellow">🔒 pago en curso</span>}</span>
               {mode === "custom" && !p.locked ? (
                 <DecimalInput className={`${inputClass} !w-28 !py-1.5 text-sm`} aria-label={`Monto de ${p.email}`} value={p.amount} onValueChange={(v) => setPeople((all) => all.map((x) => (x.id === p.id ? { ...x, amount: v } : x)))} placeholder="0" />
               ) : (

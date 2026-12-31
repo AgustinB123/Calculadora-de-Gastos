@@ -64,7 +64,7 @@ describe("rutas de gastos compartidos", () => {
     const caro = await signup("caro@x.com");
 
     const found = await (await search.GET(req("/api/users/search?q=bet", { cookie: ana.cookie }))).json();
-    expect(found.users).toEqual([{ id: beto.id, email: "beto@x.com" }]);
+    expect(found.users).toEqual([{ id: beto.id, email: "beto@x.com", firstName: "-", lastName: "-" }]);
     expect((await (await search.GET(req("/api/users/search?q=be", { cookie: ana.cookie }))).json()).users).toEqual([]);
 
     const created = await shared.POST(req("/api/shared", { method: "POST", cookie: ana.cookie, json: { description: "Cena", totalAmount: 90, currency: "ARS", paymentInfo: "ana.alias", mode: "equal", includeSelf: true, participants: [{ userId: beto.id }, { userId: caro.id }] } }));

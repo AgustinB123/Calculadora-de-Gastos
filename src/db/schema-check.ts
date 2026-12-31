@@ -36,6 +36,9 @@ export async function checkSchema(db: AppDb): Promise<SchemaStatus> {
   if (present.has("users") && !columns.some((c) => c.table_name === "users" && c.column_name === "role")) {
     problems.push("faltan los roles de usuario (cuenta admin): falta la migración 0006");
   }
+  if (present.has("users") && !columns.some((c) => c.table_name === "users" && c.column_name === "first_name")) {
+    problems.push("faltan nombre y apellido del perfil: falta la migración 0007");
+  }
   if (missingTables.length > 0) problems.push(`faltan tablas: ${missingTables.join(", ")}`);
   return { ok: problems.length === 0, missingTables, problems };
 }

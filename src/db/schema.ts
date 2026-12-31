@@ -44,12 +44,17 @@ export const users = pgTable(
     role: text("role").$type<"user" | "admin">().notNull().default("user"),
     /** Nombre o etiqueta visible que puede poner un administrador. */
     displayName: text("display_name"),
+    /** Nombre y apellido que ve la gente al buscar amigos. "-" = todavía sin completar (cuentas anteriores). */
+    firstName: text("first_name").notNull().default("-"),
+    lastName: text("last_name").notNull().default("-"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("users_email_uq").on(t.email),
     check("users_email_lower", sql`${t.email} = lower(${t.email})`),
     check("users_role_valid", sql`${t.role} in ('user', 'admin')`),
+    check("users_first_name_len", sql`length(${t.firstName}) between 1 and 40`),
+    check("users_last_name_len", sql`length(${t.lastName}) between 1 and 40`),
     check("users_display_name_len", sql`${t.displayName} is null or length(${t.displayName}) between 1 and 80`),
   ],
 );

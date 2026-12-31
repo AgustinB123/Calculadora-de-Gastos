@@ -88,3 +88,16 @@ describe("migración 0006: roles sobre cuentas existentes", () => {
     await expect(db.exec(`update users set display_name = repeat('x', 81)`)).rejects.toThrow();
   });
 });
+
+describe("migración 0007: nombre y apellido sobre cuentas existentes", () => {
+  it("las cuentas existentes quedan con '-' y nada más cambia", async () => {
+    const db = new PGlite();
+    for (const f of files.slice(0, 7)) await run(db, f); // producción con la 0006
+    await db.exec(`insert into users(id,email,password_hash,role) values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','a@x.com','scrypt$x','user')`);
+    await run(db, files[7]!);
+    const row = (await db.query<{ email: string; first_name: string; last_name: string; password_hash: string }>(`select email, first_name, last_name, password_hash from users where email='a@x.com'`)).rows[0];
+    expect(row).toEqual({ email: "a@x.com", first_name: "-", last_name: "-", password_hash: "scrypt$x" });
+    await expect(db.exec(`update users set first_name = ''`)).rejects.toThrow();
+    await expect(db.exec(`update users set last_name = repeat('x', 41)`)).rejects.toThrow();
+  });
+});

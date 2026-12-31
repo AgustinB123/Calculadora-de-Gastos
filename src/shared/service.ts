@@ -454,6 +454,8 @@ export async function getProof(db: AppDb, userId: string, shareId: string): Prom
 export interface FoundUser {
   id: string;
   email: string;
+  firstName: string;
+  lastName: string;
 }
 
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -463,12 +465,23 @@ const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
  * resultados, nunca a uno mismo ni al usuario legacy (y el endpoint tiene límite de pedidos por usuario).
  */
 export async function searchUsers(db: AppDb, userId: string, query: string): Promise<FoundUser[]> {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().toLowerCase().replace(/\s+/g, " ");
   if (q.length < MIN_SEARCH_LENGTH || q.length > 100) return [];
+  const like = "%" + escapeLike(q) + "%";
+  // Por correo, nombre, apellido o "nombre apellido" (todo en la misma casilla). El "-" de las cuentas sin completar no cuenta.
   return db
-    .select({ id: users.id, email: users.email })
+    .select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName })
     .from(users)
-    .where(and(sql`${users.email} like ${"%" + escapeLike(q) + "%"} escape '\\'`, ne(users.id, userId), ne(users.id, LEGACY_USER_ID)))
+    .where(
+      and(
+        sql`(${users.email} like ${like} escape '\\'
+          or (${users.firstName} <> '-' and lower(${users.firstName}) like ${like} escape '\\')
+          or (${users.lastName} <> '-' and lower(${users.lastName}) like ${like} escape '\\')
+          or (${users.firstName} <> '-' and ${users.lastName} <> '-' and lower(${users.firstName} || ' ' || ${users.lastName}) like ${like} escape '\\'))`,
+        ne(users.id, userId),
+        ne(users.id, LEGACY_USER_ID),
+      ),
+    )
     .orderBy(users.email)
     .limit(MAX_SEARCH_RESULTS);
 }
