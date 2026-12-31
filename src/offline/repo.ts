@@ -126,6 +126,76 @@ export async function createCategory(db: GastosDB, name: string): Promise<Catego
   });
 }
 
+/**
+ * Categorías que se precargan en una cuenta nueva (con su color pastel automático, en este orden).
+ * "Otros" también es el destino de los gastos de una categoría que se borra.
+ */
+export const FALLBACK_CATEGORY = "Otros";
+export const DEFAULT_CATEGORIES = ["Comida y supermercado", "Transporte", "Salidas y ocio", "Hogar y servicios", "Salud", "Compras", FALLBACK_CATEGORY] as const;
+
+/**
+ * Precarga las categorías esenciales SOLO si este dispositivo nunca tuvo ninguna (ni siquiera borrada): así no se vuelven
+ * a crear si el usuario las borró a propósito, y no se duplican en un dispositivo que todavía no descargó las suyas
+ * (llamar solo después de una descarga exitosa). Devuelve cuántas creó.
+ */
+export async function seedDefaultCategories(db: GastosDB): Promise<number> {
+  if ((await db.categories.count()) > 0) return 0;
+  let created = 0;
+  for (const name of DEFAULT_CATEGORIES) {
+    const before = await db.categories.count();
+    await createCategory(db, name);
+    created += (await db.categories.count()) - before;
+  }
+  return created;
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export interface DeleteCategoryResult {
+  /** Gastos que pasaron a "Otros" (siguen existiendo, con todos sus datos). */
+  reassigned: number;
+}
+
+/**
+ * Borra una categoría sin perder consumos: sus gastos se reasignan a "Otros" (se crea si no existe), sus detalles y su
+ * presupuesto se dan de baja, y la categoría queda como borrado lógico (se sincroniza con Neon como cualquier cambio).
+ * Todo en una transacción: o se hace completo o no se toca nada.
+ */
+export function deleteCategory(db: GastosDB, categoryId: EntityId): Promise<DeleteCategoryResult> {
+  return db.transaction("rw", allTables(db), async () => {
+    const category = await db.categories.get(categoryId);
+    if (!category || category.deletedAt !== null) throw new ValidationError("La categoría no existe");
+    const affected = (await db.expenses.where("categoryId").equals(categoryId).toArray()).filter((e) => e.deletedAt === null);
+    if (sameName(category.name, FALLBACK_CATEGORY) && affected.length > 0) {
+      throw new ValidationError(`No se puede borrar "${FALLBACK_CATEGORY}" mientras tenga gastos: es donde van los de las categorías borradas`);
+    }
+
+    let reassigned = 0;
+    if (affected.length > 0) {
+      const fallback = await createCategory(db, FALLBACK_CATEGORY); // devuelve la existente si ya hay una
+      for (const e of affected) {
+        const now = nowIso();
+        const next: Expense = { ...e, categoryId: fallback.id, subcategoryId: null, updatedAt: now };
+        await db.expenses.put(next);
+        await enqueue(db, "expense", e.id, "update", next, now);
+        reassigned++;
+      }
+    }
+    for (const sub of (await db.subcategories.where("categoryId").equals(categoryId).toArray()).filter((s) => s.deletedAt === null)) {
+      const now = nowIso();
+      const next: Subcategory = { ...sub, deletedAt: now, updatedAt: now };
+      await db.subcategories.put(next);
+      await enqueue(db, "subcategory", sub.id, "delete", next, now);
+    }
+    await removeBudget(db, categoryId);
+    const now = nowIso();
+    const next: Category = { ...category, deletedAt: now, updatedAt: now };
+    await db.categories.put(next);
+    await enqueue(db, "category", categoryId, "delete", next, now);
+    return { reassigned };
+  });
+}
+
 /** Cambia el color de una categoría (elegido de la paleta pastel). */
 export async function setCategoryColor(db: GastosDB, categoryId: EntityId, color: string): Promise<Category> {
   if (!(CATEGORY_COLORS as readonly string[]).includes(color)) throw new ValidationError("Color no disponible");

@@ -6,7 +6,10 @@ import {
   compareCurrencies,
   currencyInfo,
   divideCustom,
+  describeRate,
   divideEqually,
+  equivalents,
+  paymentCurrencyLabel,
   formatMoney,
   indexTo100,
   pickCategoryColor,
@@ -89,5 +92,33 @@ describe("división de gastos", () => {
     expect(divideCustom(100, [30, 20], "ARS")).toEqual({ shares: [30, 20], creatorShare: 50 });
     expect(() => divideCustom(100, [60, 50], "ARS")).toThrow();
     expect(() => divideCustom(100, [0, 10], "ARS")).toThrow();
+  });
+});
+
+describe("equivalentes de un gasto compartido (snapshot de cotizaciones)", () => {
+  const rates = { USD: 1250, BRL: 250, PYG: 0.2 };
+  it("convierte el monto a ARS y a las demás monedas con cotización, sin cambiar de moneda original", () => {
+    const eq = equivalents(10, "USD", rates);
+    expect(eq).toEqual([
+      { currency: "ARS", amount: 12500 },
+      { currency: "BRL", amount: 50 },
+      { currency: "PYG", amount: 62500 }, // PYG sin decimales
+    ]);
+  });
+  it("desde ARS usa las cotizaciones de las demás; sin cotización de la moneda del gasto no inventa nada", () => {
+    expect(equivalents(12500, "ARS", rates)).toEqual([
+      { currency: "USD", amount: 10 },
+      { currency: "BRL", amount: 50 },
+      { currency: "PYG", amount: 62500 },
+    ]);
+    expect(equivalents(10, "EUR", rates)).toEqual([]);
+    expect(equivalents(10, "USD", {})).toEqual([]); // sin cotización de USD: no se inventa nada
+  });
+  it("describe la cotización y la moneda del alias", () => {
+    expect(describeRate("USD", rates)).toBe("1 USD = $1.250 ARS");
+    expect(describeRate("ARS", rates)).toBeNull();
+    expect(describeRate("EUR", rates)).toBeNull();
+    expect(paymentCurrencyLabel("USD")).toBe("Alias en Dólar estadounidense (USD)");
+    expect(paymentCurrencyLabel("ZZZ")).toBe("Alias en ZZZ");
   });
 });

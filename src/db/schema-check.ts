@@ -30,6 +30,9 @@ export async function checkSchema(db: AppDb): Promise<SchemaStatus> {
   if (present.has("users") && !present.has("custom_currencies")) {
     problems.push("faltan monedas personalizadas, colores y gastos compartidos: falta la migración 0004");
   }
+  if (present.has("shared_expenses") && !columns.some((c) => c.table_name === "shared_expenses" && c.column_name === "payment_currency")) {
+    problems.push("faltan la moneda del alias, la aclaración y las cotizaciones de gastos compartidos: falta la migración 0005");
+  }
   if (missingTables.length > 0) problems.push(`faltan tablas: ${missingTables.join(", ")}`);
   return { ok: problems.length === 0, missingTables, problems };
 }

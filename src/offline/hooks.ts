@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { activeCurrencyCodes, CURRENCY_CODES, evaluateBudgets, registerCustomCurrencies, type CustomCurrency, type Quota, expensesInMonth, ratesFromList, type BudgetProgress, type FxRates, type Month } from "@/domain";
 import { getLocalDb } from "./db";
 import { getQuotaState, subscribeQuota } from "./quota";
-import { getSession, subscribeSession, type SessionState } from "./session";
+import { getServerSession, getSession, subscribeSession, type SessionState } from "./session";
 import { getSyncState, subscribeSyncState, type SyncUiState } from "./sync-worker";
 import type { Budget, Category, Expense, FxRate, Subcategory, SyncQueueItem } from "./types";
 
@@ -20,6 +20,11 @@ export function useCategories(): Category[] | undefined {
     const list = await getLocalDb().categories.filter((c) => c.deletedAt === null).toArray();
     return list.sort((a, b) => a.name.localeCompare(b.name, "es"));
   });
+}
+
+/** Todas, incluidas las borradas: para mostrar el nombre/color histórico de gastos viejos. */
+export function useAllCategories(): Category[] | undefined {
+  return useLiveQuery(() => getLocalDb().categories.toArray());
 }
 
 export function useSubcategories(categoryId: string | null): Subcategory[] | undefined {
@@ -59,7 +64,7 @@ export function useSyncState(): SyncUiState {
 }
 
 export function useSession(): SessionState {
-  return useSyncExternalStore(subscribeSession, getSession, getSession);
+  return useSyncExternalStore(subscribeSession, getSession, getServerSession);
 }
 
 export function useBudgets(): Budget[] | undefined {

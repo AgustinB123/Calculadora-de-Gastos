@@ -10,7 +10,7 @@ export function StatusBar() {
   const counts = useQueueCounts();
   const { running, pulling } = useSyncState();
   const session = useSession();
-  const email = session.status === "user" || session.status === "offline" ? session.email : null;
+  const email = session.status === "user" || session.status === "offline" || session.status === "restoring" ? session.email : null;
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);

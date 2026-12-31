@@ -36,6 +36,13 @@
       "when": 1798674091624,
       "tag": "0004_multi_moneda_color_amigos",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798679037224,
+      "tag": "0005_cobro_moneda_cotizacion",
+      "breakpoints": true
     }
   ]
 }

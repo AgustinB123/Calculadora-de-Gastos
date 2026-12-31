@@ -107,4 +107,27 @@ describe("rutas de gastos compartidos", () => {
     // un tercero no ve ni el gasto
     expect(await (await shared.GET(req("/api/shared", { cookie: dave.cookie }))).json()).toEqual({ created: [], owed: [] });
   });
+
+  it("cobro: moneda del alias, aclaración y cotizaciones; solo el creador edita y todos ven los mismos números", async () => {
+    const ana = await signup("ana@x.com");
+    const beto = await signup("beto@x.com");
+    const caro = await signup("caro@x.com");
+    const created = await (await shared.POST(req("/api/shared", { method: "POST", cookie: ana.cookie, json: { description: "Hotel", totalAmount: 100, currency: "USD", paymentInfo: "ana.alias", paymentCurrency: "ARS", paymentNote: "Transferir al cambio del día", rates: { USD: 1250 }, mode: "equal", includeSelf: true, participants: [{ userId: beto.id }] } }))).json();
+    const id = created.id as string;
+    const seen = async (who: typeof beto) => (await (await shared.GET(req("/api/shared", { cookie: who.cookie }))).json()).owed[0];
+    expect(await seen(beto)).toMatchObject({ amount: 50, currency: "USD", paymentCurrency: "ARS", paymentNote: "Transferir al cambio del día", rates: { USD: 1250 } });
+
+    const patch = (who: typeof ana, json: unknown, origin?: string) => sharedItem.PATCH(req(`/api/shared/${id}`, { method: "PATCH", cookie: who.cookie, json, ...(origin ? { origin } : {}) }), ctxOf({ id }));
+    expect((await patch(beto, { rates: { USD: 1 } })).status).toBe(403);
+    expect((await patch(caro, { paymentNote: "x" })).status).toBe(404);
+    expect((await patch(ana, { rates: { USD: 0 } })).status).toBe(400);
+    expect((await patch(ana, { rates: { USD: 1300, BRL: 240 } }, "https://evil.example")).status).toBe(403);
+    expect((await patch(ana, { rates: { USD: 1300, BRL: 240 }, paymentNote: "Cambio acordado" })).status).toBe(200);
+    expect(await seen(beto)).toMatchObject({ amount: 50, paymentNote: "Cambio acordado", rates: { USD: 1300, BRL: 240 } });
+
+    const shareId = (await seen(beto)).shareId as string;
+    await share.POST(req(`/api/shared/shares/${shareId}`, { method: "POST", cookie: beto.cookie, json: { action: "mark_paid" } }), ctxOf({ shareId }));
+    await share.POST(req(`/api/shared/shares/${shareId}`, { method: "POST", cookie: ana.cookie, json: { action: "confirm" } }), ctxOf({ shareId }));
+    expect((await patch(ana, { rates: { USD: 1 } })).status).toBe(409); // todo saldado: el snapshot queda congelado
+  });
 });

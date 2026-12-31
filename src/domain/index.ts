@@ -12,3 +12,4 @@ export * from "./quota";
 export * from "./palette";
 export * from "./split";
 export * from "./fxanalysis";
+export * from "./sharedfx";

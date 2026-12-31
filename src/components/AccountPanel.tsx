@@ -37,7 +37,7 @@ export function AccountPanel() {
     }
   }
 
-  if (session.status === "user" || (session.status === "offline" && session.email)) {
+  if (session.status === "user" || session.status === "restoring" || (session.status === "offline" && session.email)) {
     const email = session.email;
     return (
       <section className="rounded-xl border border-line bg-surface p-4">

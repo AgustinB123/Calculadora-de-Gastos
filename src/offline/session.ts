@@ -1,22 +1,69 @@
 import { setQuotaState } from "./quota";
 import { quotaSchema } from "@/sync/protocol";
-import { clearOwner, getOwner, hasUnsyncedChanges, ownerConflict, setOwner, wipeLocalData } from "./account";
+import { clearOwner, hasUnsyncedChanges, ownerConflict, setOwner, wipeLocalData } from "./account";
 
-/** Estado de la sesión del servidor. `offline` = no se pudo consultar (se asume la cuenta recordada, la app local sigue andando). */
+/**
+ * Estado de la sesión del servidor.
+ *  - `restoring`: arranque rápido. Hay una sesión recordada en este dispositivo: se entra directo a la app y se valida
+ *    `/api/auth/me` en segundo plano (si responde 401 pasa a `anonymous`).
+ *  - `offline`: no se pudo consultar; se asume la cuenta recordada y la app local sigue andando.
+ */
 export type SessionState =
   | { status: "unknown" }
   | { status: "anonymous" }
+  | { status: "restoring"; email: string }
   | { status: "offline"; email: string | null }
   | { status: "user"; email: string };
 
+/** Última sesión válida vista en este dispositivo (solo el correo y el cupo; nunca credenciales: la cookie es HttpOnly). */
+const SESSION_KEY = "gastos.session";
+const QUOTA_KEY = "gastos.quota";
+const store = () => (typeof localStorage === "undefined" ? null : localStorage);
+export const getCachedSession = (): string | null => store()?.getItem(SESSION_KEY) ?? null;
+const cacheSession = (email: string | null): void => {
+  if (email) store()?.setItem(SESSION_KEY, email);
+  else {
+    store()?.removeItem(SESSION_KEY);
+    store()?.removeItem(QUOTA_KEY);
+  }
+};
+
+function readCachedQuota() {
+  try {
+    const parsed = quotaSchema.safeParse(JSON.parse(store()?.getItem(QUOTA_KEY) ?? "null"));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 let state: SessionState = { status: "unknown" };
+let restored = false;
 const listeners = new Set<() => void>();
 const set = (next: SessionState) => {
   state = next;
-  if (next.status === "anonymous") setQuotaState(null);
+  restored = true;
+  if (next.status === "anonymous") {
+    setQuotaState(null);
+    cacheSession(null);
+  } else if (next.status === "user") cacheSession(next.email);
   listeners.forEach((l) => l());
 };
-export const getSession = () => state;
+
+/** Snapshot del cliente: la primera vez, si hay sesión recordada, arranca en `restoring` sin esperar a la red. */
+export function getSession(): SessionState {
+  if (!restored && state.status === "unknown" && store() !== null) {
+    restored = true;
+    const email = getCachedSession();
+    if (email) {
+      state = { status: "restoring", email };
+      setQuotaState(readCachedQuota());
+    }
+  }
+  return state;
+}
+const SERVER_SESSION: SessionState = { status: "unknown" };
+export const getServerSession = (): SessionState => SERVER_SESSION;
 export function subscribeSession(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -28,7 +75,7 @@ const post = (url: string, body?: unknown) =>
 export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<SessionState> {
   // Sin red ni se intenta: evita un error de red en consola y la app local sigue andando.
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    set({ status: "offline", email: getOwner() });
+    set({ status: "offline", email: getCachedSession() });
     return state;
   }
   try {
@@ -38,14 +85,15 @@ export async function refreshSession(fetchImpl: typeof fetch = fetch): Promise<S
       const email = body.user?.email;
       const quota = quotaSchema.safeParse(body.quota);
       setQuotaState(email && quota.success ? quota.data : null);
+      if (email && quota.success) store()?.setItem(QUOTA_KEY, JSON.stringify(quota.data));
       set(email ? { status: "user", email } : { status: "anonymous" });
     } else if (response.status === 401) {
       set({ status: "anonymous" });
     } else {
-      set({ status: "offline", email: getOwner() });
+      set({ status: "offline", email: getCachedSession() });
     }
   } catch {
-    set({ status: "offline", email: getOwner() });
+    set({ status: "offline", email: getCachedSession() });
   }
   return state;
 }
@@ -105,5 +153,8 @@ export async function logout(): Promise<void> {
 /** Solo para pruebas. */
 export function resetSessionForTests(): void {
   state = { status: "unknown" };
+  restored = false;
   clearOwner();
+  store()?.removeItem(SESSION_KEY);
+  store()?.removeItem(QUOTA_KEY);
 }

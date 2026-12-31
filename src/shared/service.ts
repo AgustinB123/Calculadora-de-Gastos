@@ -4,7 +4,7 @@ import { z } from "zod";
 import "@/domain/zod-setup";
 import { LEGACY_USER_ID, paymentProofs, sharedExpenses, sharedShares, users } from "@/db/schema";
 import type { AppDb } from "@/db/types";
-import { CURRENCY_CODE_RE, MAX_AMOUNT, currencyInfo, divideCustom, divideEqually } from "@/domain";
+import { BASE_CURRENCY, CURRENCY_CODE_RE, MAX_AMOUNT, MAX_RATE, MAX_SHARED_RATES, MIN_RATE, currencyInfo, divideCustom, divideEqually } from "@/domain";
 
 /**
  * Gastos compartidos ("sesión de amigos"). Aislamiento: cada consulta parte del usuario de la sesión y solo devuelve
@@ -17,10 +17,18 @@ export const MAX_PROOF_BYTES = 2 * 1024 * 1024;
 export const MIN_SEARCH_LENGTH = 3;
 export const MAX_SEARCH_RESULTS = 10;
 
-export type ServiceResult<T> = { ok: true; value: T } | { ok: false; status: 400 | 404 | 409 | 413 | 415; error: string };
-const fail = (status: 400 | 404 | 409 | 413 | 415, error: string): { ok: false; status: 400 | 404 | 409 | 413 | 415; error: string } => ({ ok: false, status, error });
+type FailStatus = 400 | 403 | 404 | 409 | 413 | 415;
+export type ServiceResult<T> = { ok: true; value: T } | { ok: false; status: FailStatus; error: string };
+const fail = (status: FailStatus, error: string): { ok: false; status: FailStatus; error: string } => ({ ok: false, status, error });
 
 // ---------- Crear ----------
+
+/** Cotizaciones de referencia: `{USD: 1250}` = 1 USD vale 1250 ARS. ARS no se carga (es 1). */
+export const ratesSchema = z
+  .record(z.string().regex(CURRENCY_CODE_RE), z.number().min(MIN_RATE).max(MAX_RATE))
+  .refine((r) => Object.keys(r).length <= MAX_SHARED_RATES, { message: "Demasiadas cotizaciones" })
+  .refine((r) => !(BASE_CURRENCY in r), { message: "ARS es la base" });
+const paymentNote = z.string().trim().max(200);
 
 export const createSharedSchema = z
   .object({
@@ -28,6 +36,10 @@ export const createSharedSchema = z
     totalAmount: z.number().positive().max(MAX_AMOUNT),
     currency: z.string().regex(CURRENCY_CODE_RE),
     paymentInfo: z.string().trim().min(1).max(200),
+    /** Moneda del alias; si falta, la del gasto. */
+    paymentCurrency: z.string().regex(CURRENCY_CODE_RE).optional(),
+    paymentNote: paymentNote.optional(),
+    rates: ratesSchema.default({}),
     mode: z.enum(["equal", "custom"]),
     /** Solo en partes iguales: el creador también paga una parte. */
     includeSelf: z.boolean().default(true),
@@ -73,6 +85,9 @@ export async function createSharedExpense(db: AppDb, creatorId: string, raw: unk
       totalAmount: input.totalAmount,
       currency: input.currency,
       paymentInfo: input.paymentInfo,
+      paymentCurrency: input.paymentCurrency ?? input.currency,
+      paymentNote: input.paymentNote || null,
+      rates: input.rates,
     });
     await tx.insert(sharedShares).values(input.participants.map((p, i) => ({ id: randomUUID(), expenseId: id, debtorId: p.userId, amount: shares[i]! })));
   });
@@ -85,6 +100,7 @@ export type ShareStatus = "pending" | "marked_paid" | "paid";
 
 export interface CreatedShareView {
   shareId: string;
+  debtorId: string;
   debtorEmail: string;
   amount: number;
   status: ShareStatus;
@@ -98,6 +114,9 @@ export interface CreatedExpenseView {
   totalAmount: number;
   currency: string;
   paymentInfo: string;
+  paymentCurrency: string;
+  paymentNote: string | null;
+  rates: Record<string, number>;
   createdAt: string;
   shares: CreatedShareView[];
 }
@@ -109,6 +128,9 @@ export interface OwedShareView {
   currency: string;
   amount: number;
   paymentInfo: string;
+  paymentCurrency: string;
+  paymentNote: string | null;
+  rates: Record<string, number>;
   status: ShareStatus;
   hasProof: boolean;
   createdAt: string;
@@ -128,6 +150,7 @@ export async function listShared(db: AppDb, userId: string): Promise<{ created: 
         .select({
           shareId: sharedShares.id,
           expenseId: sharedShares.expenseId,
+          debtorId: sharedShares.debtorId,
           email: users.email,
           amount: sharedShares.amount,
           status: sharedShares.status,
@@ -148,11 +171,15 @@ export async function listShared(db: AppDb, userId: string): Promise<{ created: 
     totalAmount: e.totalAmount,
     currency: e.currency,
     paymentInfo: e.paymentInfo,
+    paymentCurrency: e.paymentCurrency,
+    paymentNote: e.paymentNote,
+    rates: e.rates,
     createdAt: e.createdAt,
     shares: debtorUsers
       .filter((s) => s.expenseId === e.id)
       .map((s) => ({
         shareId: s.shareId,
+        debtorId: s.debtorId,
         debtorEmail: s.email,
         amount: s.amount,
         status: s.status as ShareStatus,
@@ -171,6 +198,9 @@ export async function listShared(db: AppDb, userId: string): Promise<{ created: 
       currency: sharedExpenses.currency,
       amount: sharedShares.amount,
       paymentInfo: sharedExpenses.paymentInfo,
+      paymentCurrency: sharedExpenses.paymentCurrency,
+      paymentNote: sharedExpenses.paymentNote,
+      rates: sharedExpenses.rates,
       status: sharedShares.status,
       createdAt: sharedShares.createdAt,
       proof: paymentProofs.shareId,
@@ -250,6 +280,118 @@ export async function actOnShare(db: AppDb, userId: string, shareId: string, act
     await tx.delete(paymentProofs).where(eq(paymentProofs.shareId, shareId));
   });
   return { ok: true, value: { status: "pending" } };
+}
+
+// ---------- Editar el gasto (solo el creador) ----------
+
+const participantSchema = z.object({ userId: z.uuid(), amount: z.number().positive().max(MAX_AMOUNT).optional() });
+
+export const updateSharedSchema = z
+  .object({
+    paymentInfo: z.string().trim().min(1).max(200),
+    paymentCurrency: z.string().regex(CURRENCY_CODE_RE),
+    /** Cadena vacía = borrar la aclaración. */
+    paymentNote,
+    /** Reemplaza TODO el conjunto de cotizaciones del gasto. */
+    rates: ratesSchema,
+    // --- reparto: si viene cualquiera de estos, `mode` es obligatorio ---
+    totalAmount: z.number().positive().max(MAX_AMOUNT),
+    currency: z.string().regex(CURRENCY_CODE_RE),
+    mode: z.enum(["equal", "custom"]),
+    includeSelf: z.boolean(),
+    /** Lista COMPLETA deseada de participantes (los que no estén se quitan; los nuevos se agregan). */
+    participants: z.array(participantSchema).min(1).max(MAX_PARTICIPANTS),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { message: "Nada para actualizar" })
+  .refine((v) => !(v.totalAmount !== undefined || v.currency !== undefined || v.includeSelf !== undefined || v.participants !== undefined) || v.mode !== undefined, { message: "Falta el modo de reparto" })
+  .refine((v) => !v.participants || new Set(v.participants.map((p) => p.userId)).size === v.participants.length, { message: "Participante repetido" })
+  .refine((v) => v.mode !== "custom" || !v.participants || v.participants.every((p) => p.amount !== undefined), { message: "Falta el monto de un participante" });
+export type UpdateSharedInput = z.infer<typeof updateSharedSchema>;
+
+/**
+ * Edición completa, SOLO del creador (un participante recibe 403; un extraño, 404).
+ * Protege el historial de pagos:
+ *  - una parte "pago pendiente de aprobación" o "pagada" NO se puede quitar ni cambiar de monto (409 share_locked): el creador
+ *    primero tiene que rechazar el pago pendiente; las saldadas quedan para siempre;
+ *  - no se puede cambiar la moneda del gasto si ya hay pagos en curso (409 currency_locked);
+ *  - las partes pendientes sí se pueden quitar (se borra también su comprobante), re-calcular o sumar nuevas.
+ * Con todo saldado ya no se edita nada (409 settled). Los equivalentes salen del snapshot de cotizaciones del gasto.
+ */
+export async function updateSharedExpense(db: AppDb, userId: string, expenseId: string, raw: unknown): Promise<ServiceResult<{ id: string }>> {
+  if (!z.uuid().safeParse(expenseId).success) return fail(404, "not_found");
+  const parsed = updateSharedSchema.safeParse(raw);
+  if (!parsed.success) return fail(400, "invalid_input");
+  const input = parsed.data;
+  const splitTouched = input.totalAmount !== undefined || input.currency !== undefined || input.mode !== undefined || input.includeSelf !== undefined || input.participants !== undefined;
+
+  return db.transaction(async (tx) => {
+    const [expense] = await tx.select().from(sharedExpenses).where(eq(sharedExpenses.id, expenseId)).for("update").limit(1);
+    if (!expense) return fail(404, "not_found");
+    const shares = await tx.select().from(sharedShares).where(eq(sharedShares.expenseId, expenseId));
+    if (expense.creatorId !== userId) return shares.some((s) => s.debtorId === userId) ? fail(403, "forbidden") : fail(404, "not_found");
+    if (shares.every((s) => s.status === "paid")) return fail(409, "settled");
+
+    const patch: Partial<typeof sharedExpenses.$inferInsert> = {
+      ...(input.paymentInfo !== undefined && { paymentInfo: input.paymentInfo }),
+      ...(input.paymentCurrency !== undefined && { paymentCurrency: input.paymentCurrency }),
+      ...(input.paymentNote !== undefined && { paymentNote: input.paymentNote || null }),
+      ...(input.rates !== undefined && { rates: input.rates }),
+    };
+
+    if (splitTouched) {
+      const total = input.totalAmount ?? expense.totalAmount;
+      const currency = input.currency ?? expense.currency;
+      const mode = input.mode ?? "equal";
+      const desired = input.participants ?? shares.map((s) => ({ userId: s.debtorId, amount: s.amount }));
+      const current = new Map(shares.map((s) => [s.debtorId, s]));
+      const locked = shares.filter((s) => s.status !== "pending");
+      const { decimals } = currencyInfo(currency);
+
+      if (locked.some((s) => !desired.some((p) => p.userId === s.debtorId))) return fail(409, "share_locked");
+      if (locked.length > 0 && currency !== expense.currency) return fail(409, "currency_locked");
+      if (mode === "custom" && desired.some((p) => { const l = current.get(p.userId); return l && l.status !== "pending" && p.amount !== undefined && Math.abs(p.amount - l.amount) > 1e-9; })) {
+        return fail(409, "share_locked");
+      }
+      if (desired.some((p) => p.userId === userId || p.userId === LEGACY_USER_ID)) return fail(400, "invalid_participant");
+      const fresh = desired.filter((p) => !current.has(p.userId));
+      if (fresh.length > 0) {
+        const found = await tx.select({ id: users.id }).from(users).where(inArray(users.id, fresh.map((p) => p.userId)));
+        if (found.length !== fresh.length) return fail(400, "invalid_participant");
+      }
+
+      // Montos finales por participante (las partes bloqueadas conservan los suyos).
+      let amounts: number[];
+      try {
+        const asked = mode === "equal"
+          ? divideEqually(total, desired.length, input.includeSelf ?? true, currency, decimals).shares
+          : divideCustom(total, desired.map((p) => current.get(p.userId)?.status !== "pending" && current.has(p.userId) ? current.get(p.userId)!.amount : p.amount!), currency).shares;
+        amounts = desired.map((p, i) => {
+          const l = current.get(p.userId);
+          return l && l.status !== "pending" ? l.amount : asked[i]!;
+        });
+        // Con las partes bloqueadas fijas, lo que se reparte no puede superar el total.
+        if (amounts.reduce((a, b) => a + b, 0) > total + 1e-9) return fail(400, "invalid_split");
+      } catch {
+        return fail(400, "invalid_split");
+      }
+      if (amounts.some((a) => !(a > 0))) return fail(400, "invalid_split");
+
+      const keep = new Set(desired.map((p) => p.userId));
+      const removed = shares.filter((s) => !keep.has(s.debtorId)).map((s) => s.id);
+      if (removed.length > 0) await tx.delete(sharedShares).where(inArray(sharedShares.id, removed)); // todas están "pending" (lo garantiza `locked`)
+      for (const [i, p] of desired.entries()) {
+        const existing = current.get(p.userId);
+        if (!existing) await tx.insert(sharedShares).values({ id: randomUUID(), expenseId, debtorId: p.userId, amount: amounts[i]! });
+        else if (existing.status === "pending" && existing.amount !== amounts[i]) await tx.update(sharedShares).set({ amount: amounts[i]! }).where(eq(sharedShares.id, existing.id));
+      }
+      patch.totalAmount = total;
+      patch.currency = currency;
+    }
+
+    if (Object.keys(patch).length > 0) await tx.update(sharedExpenses).set(patch).where(eq(sharedExpenses.id, expenseId));
+    return { ok: true as const, value: { id: expenseId } };
+  });
 }
 
 /** El creador puede cancelar un gasto compartido mientras ninguna parte esté confirmada como pagada. */

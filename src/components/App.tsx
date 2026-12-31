@@ -17,6 +17,8 @@ import { Dashboard } from "./Dashboard";
 import { ExpenseForm } from "./ExpenseForm";
 import { History } from "./History";
 import { InstallPanel } from "./InstallPanel";
+import { ShareAppPanel } from "./ShareAppPanel";
+import { Splash } from "./Splash";
 import { StatusBar } from "./StatusBar";
 import { SyncPanel } from "./SyncPanel";
 
@@ -31,20 +33,15 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 function AuthGate({ checking, offline }: { checking: boolean; offline: boolean }) {
+  if (checking) return <Splash />;
   return (
     <div className="relative mx-auto min-h-dvh max-w-md p-4">
       <Scene />
       <div className="relative z-[1] space-y-4 pt-10">
         <h1 className="font-display text-2xl font-semibold">Calculadora de Gastos</h1>
-        {checking ? (
-          <p role="status" className="text-sm text-muted">Verificando sesión…</p>
-        ) : (
-          <>
-            <p className="text-sm text-muted">Iniciá sesión o creá tu cuenta para ver y cargar tus gastos. Tus datos quedan aislados de los de otras personas.</p>
-            {offline && <p role="status" className="rounded-xl bg-warn-bg px-3 py-2 text-sm text-yellow">Sin conexión: para iniciar sesión necesitás internet.</p>}
-            <AccountPanel />
-          </>
-        )}
+        <p className="text-sm text-muted">Iniciá sesión o creá tu cuenta para ver y cargar tus gastos. Tus datos quedan aislados de los de otras personas.</p>
+        {offline && <p role="status" className="rounded-xl bg-warn-bg px-3 py-2 text-sm text-yellow">Sin conexión: para iniciar sesión necesitás internet.</p>}
+        <AccountPanel />
       </div>
     </div>
   );
@@ -61,7 +58,8 @@ export function App() {
   useEffect(() => startInstallListener(), []);
 
   // Sin sesión no se muestra ninguna cuenta ni consumo: los datos locales quedan guardados pero ocultos hasta entrar.
-  const hasAccount = session.status === "user" || (session.status === "offline" && session.email !== null);
+  // `restoring` = sesión recordada en este dispositivo: se entra directo y se valida en segundo plano.
+  const hasAccount = session.status === "user" || session.status === "restoring" || (session.status === "offline" && session.email !== null);
   if (!hasAccount) return <AuthGate checking={session.status === "unknown"} offline={session.status === "offline"} />;
 
   return (
@@ -99,6 +97,7 @@ export function App() {
             <BackupPanel />
             <SyncPanel />
             <InstallPanel />
+            <ShareAppPanel />
           </div>
         )}
       </main>

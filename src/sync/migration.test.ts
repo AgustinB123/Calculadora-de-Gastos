@@ -47,3 +47,26 @@ describe("migración 0003: usuarios y aislamiento sobre una base CON datos", () 
     expect((await db.query<{ password_hash: string }>(`select password_hash from users where id='${LEGACY}'`)).rows[0]?.password_hash).toBe("!");
   });
 });
+
+describe("migración 0005: cobro con moneda, aclaración y cotizaciones sobre gastos compartidos existentes", () => {
+  it("los gastos compartidos de la 0004 siguen intactos: cobran en su moneda, sin aclaración ni cotizaciones", async () => {
+    const db = new PGlite();
+    for (const f of files.slice(0, 5)) await run(db, f); // producción con la 0004
+    const u = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", d = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const e = "11111111-1111-4111-8111-111111111111", s = "22222222-2222-4222-8222-222222222222";
+    await db.exec(`insert into users(id,email,password_hash) values ('${u}','a@x.com','!'),('${d}','b@x.com','!')`);
+    await db.exec(`insert into shared_expenses(id,creator_id,description,total_amount,currency,payment_info) values('${e}','${u}','Asado',100,'USD','mi.alias')`);
+    await db.exec(`insert into shared_shares(id,expense_id,debtor_id,amount,status) values('${s}','${e}','${d}',50,'marked_paid')`);
+
+    await run(db, files[5]!);
+
+    expect((await db.query(`select description, total_amount, currency, payment_info, payment_currency, payment_note, rates from shared_expenses`)).rows[0]).toMatchObject({
+      description: "Asado", total_amount: "100.0000", currency: "USD", payment_info: "mi.alias", payment_currency: "USD", payment_note: null, rates: {},
+    });
+    expect((await db.query(`select amount, status from shared_shares`)).rows[0]).toMatchObject({ amount: "50.0000", status: "marked_paid" });
+    // restricciones nuevas
+    await expect(db.exec(`update shared_expenses set payment_currency = 'pesos'`)).rejects.toThrow();
+    await expect(db.exec(`update shared_expenses set rates = '[1]'::jsonb`)).rejects.toThrow();
+    await expect(db.exec(`update shared_expenses set payment_note = repeat('x', 201)`)).rejects.toThrow();
+  });
+});

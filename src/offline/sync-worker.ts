@@ -2,6 +2,7 @@ import { getLocalDb } from "./db";
 import { setQuotaState } from "./quota";
 import { getSession, refreshSession, subscribeSession } from "./session";
 import { pullOnce, type PullReport } from "./pull";
+import { seedDefaultCategories } from "./repo";
 import { syncOnce, type SyncReport } from "./sync-engine";
 
 const POLL_MS = 30_000;
@@ -74,9 +75,13 @@ export function triggerPull(): Promise<PullReport> {
   if (session.status !== "user") return Promise.resolve(NO_SESSION);
   setState({ ...state, pulling: true });
   pullInflight = triggerSync()
-    .then(() => exclusive(() => pullOnce(getLocalDb(), { email: session.email }), { outcome: "done", added: 0, updated: 0 }))
+    .then(() => exclusive(() => pullOnce(getLocalDb(), { email: session.email }), { outcome: "done", added: 0, updated: 0, skipped: true }))
     .catch((): PullReport => ({ outcome: "server_error", added: 0, updated: 0 }))
-    .then((report) => {
+    .then(async (report) => {
+      // Cuenta nueva (o dispositivo sin categorías): recién con la descarga hecha se precargan las esenciales.
+      if (report.outcome === "done" && !report.skipped) {
+        await seedDefaultCategories(getLocalDb()).catch(() => 0);
+      }
       if (report.outcome === "auth") void refreshSession();
       if (report.quota) setQuotaState(report.quota);
       if (report.outcome === "done") lastPullAt = Date.now();
@@ -99,7 +104,8 @@ export function startSyncWorker(): () => void {
 
   // Sin sesión no hay nada que enviar (la app local funciona igual); evita golpear el servidor con 401 cada 30 s.
   const run = () => {
-    if (navigator.onLine && getSession().status !== "anonymous") void triggerSync();
+    const { status } = getSession();
+    if (navigator.onLine && (status === "user" || status === "offline")) void triggerSync();
   };
   let lastStatus = getSession().status;
   const unsubscribeSession = subscribeSession(() => {

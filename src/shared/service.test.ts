@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, USER_A, USER_B } from "@/sync/test-helpers";
-import { actOnShare, createSharedExpense, deleteSharedExpense, getProof, listShared, MAX_PROOF_BYTES, putProof, searchUsers, sniffImage } from "./service";
+import { actOnShare, createSharedExpense, deleteSharedExpense, getProof, listShared, MAX_PROOF_BYTES, putProof, searchUsers, sniffImage, updateSharedExpense } from "./service";
 
 const ctx = await createTestDb();
 const { db } = ctx;
@@ -167,5 +167,64 @@ describe("buscar usuarios", () => {
     expect(await searchUsers(db, USER_A, "legacy")).toEqual([]);
     expect(await searchUsers(db, USER_A, "%%%")).toEqual([]);
     expect(await searchUsers(db, USER_A, "___")).toEqual([]);
+  });
+});
+
+describe("moneda del alias, aclaración y cotizaciones de referencia", () => {
+  it("se guardan al crear y los ven acreedor y deudor; sin datos: el alias cobra en la moneda del gasto", async () => {
+    await create(USER_A, { currency: "USD", paymentCurrency: "ARS", paymentNote: "  Banco Galicia - Caja de ahorro  ", rates: { USD: 1250, BRL: 250 }, mode: "equal", participants: [{ userId: USER_B }] });
+    const expected = { paymentCurrency: "ARS", paymentNote: "Banco Galicia - Caja de ahorro", rates: { USD: 1250, BRL: 250 } };
+    expect((await listShared(db, USER_A)).created[0]).toMatchObject(expected);
+    expect((await listShared(db, USER_B)).owed[0]).toMatchObject(expected);
+
+    await ctx.reset();
+    await ctx.client.exec(`insert into users(id,email,password_hash) values ('${USER_C}','carla@example.com','!') on conflict do nothing`);
+    await create(USER_A, { currency: "BRL", mode: "equal", participants: [{ userId: USER_B }] });
+    expect((await listShared(db, USER_B)).owed[0]).toMatchObject({ paymentCurrency: "BRL", paymentNote: null, rates: {} });
+  });
+
+  it("valida moneda, aclaración larga y cotizaciones inválidas", async () => {
+    const bad = async (extra: Record<string, unknown>) => (await createSharedExpense(db, USER_A, { ...base, mode: "equal", participants: [{ userId: USER_B }], ...extra })).ok;
+    expect(await bad({ paymentCurrency: "pesos" })).toBe(false);
+    expect(await bad({ paymentNote: "x".repeat(201) })).toBe(false);
+    expect(await bad({ rates: { USD: 0 } })).toBe(false);
+    expect(await bad({ rates: { USD: -3 } })).toBe(false);
+    expect(await bad({ rates: { ARS: 2 } })).toBe(false);
+    expect(await bad({ rates: { usd: 1200 } })).toBe(false);
+    expect(await bad({ rates: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`MON${i}`, 1])) })).toBe(false);
+    expect(await bad({ paymentCurrency: "USD", paymentNote: "ok", rates: { USD: 1250 } })).toBe(true);
+  });
+
+  it("solo el creador edita alias, moneda, aclaración y cotizaciones (reemplazando el conjunto); los montos no cambian", async () => {
+    const id = await create(USER_A, { currency: "USD", rates: { USD: 1000 }, mode: "equal", participants: [{ userId: USER_B }, { userId: USER_C }] });
+    const before = (await listShared(db, USER_B)).owed[0]!.amount;
+
+    expect(await updateSharedExpense(db, USER_B, id, { rates: { USD: 1 } })).toMatchObject({ ok: false, status: 403 }); // deudor: existe pero no es suyo
+    expect(await updateSharedExpense(db, USER_D, id, { paymentNote: "x" })).toMatchObject({ ok: false, status: 404 }); // tercero
+    expect(await updateSharedExpense(db, USER_A, id, {})).toMatchObject({ ok: false, status: 400 });
+    expect(await updateSharedExpense(db, USER_A, id, { rates: { USD: -1 } })).toMatchObject({ ok: false, status: 400 });
+    expect(await updateSharedExpense(db, USER_A, "nada", { paymentNote: "x" })).toMatchObject({ ok: false, status: 404 });
+
+    expect((await updateSharedExpense(db, USER_A, id, { rates: { USD: 1250, PYG: 0.2 }, paymentCurrency: "USD", paymentNote: "Acepto efectivo", paymentInfo: "nuevo.alias" })).ok).toBe(true);
+    const seen = (await listShared(db, USER_B)).owed[0]!;
+    expect(seen).toMatchObject({ rates: { USD: 1250, PYG: 0.2 }, paymentCurrency: "USD", paymentNote: "Acepto efectivo", paymentInfo: "nuevo.alias", amount: before });
+    // parcial: solo la aclaración, borrándola; el resto queda igual
+    await updateSharedExpense(db, USER_A, id, { paymentNote: "" });
+    expect((await listShared(db, USER_C)).owed[0]).toMatchObject({ paymentNote: null, rates: { USD: 1250, PYG: 0.2 }, paymentCurrency: "USD" });
+  });
+
+  it("se puede editar mientras haya pagos pendientes y deja de poderse cuando todo está saldado", async () => {
+    const id = await create(USER_A, { currency: "USD", mode: "equal", participants: [{ userId: USER_B }, { userId: USER_C }] });
+    const shares = await sharesOf(USER_A);
+    const b = shares.find((s) => s.debtorEmail === "b@example.com")!.shareId;
+    const c = shares.find((s) => s.debtorEmail === "carla@example.com")!.shareId;
+    await actOnShare(db, USER_B, b, "mark_paid");
+    await actOnShare(db, USER_A, b, "confirm");
+    expect((await updateSharedExpense(db, USER_A, id, { rates: { USD: 1300 } })).ok).toBe(true); // Carla todavía debe
+    await actOnShare(db, USER_C, c, "mark_paid");
+    expect((await updateSharedExpense(db, USER_A, id, { rates: { USD: 1310 } })).ok).toBe(true); // pendiente de aprobación
+    await actOnShare(db, USER_A, c, "confirm");
+    expect(await updateSharedExpense(db, USER_A, id, { rates: { USD: 1400 } })).toMatchObject({ ok: false, status: 409 });
+    expect((await listShared(db, USER_B)).owed[0]!.rates).toEqual({ USD: 1310 }); // el snapshot no cambia solo
   });
 });

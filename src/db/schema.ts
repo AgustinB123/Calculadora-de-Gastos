@@ -261,12 +261,21 @@ export const sharedExpenses = pgTable(
     currency: text("currency").notNull(),
     /** Alias / CBU / dato de transferencia para que le paguen. */
     paymentInfo: text("payment_info").notNull(),
+    /** Moneda en la que se cobra ese alias (puede diferir de la del gasto). */
+    paymentCurrency: text("payment_currency").notNull(),
+    /** Aclaración libre y breve ("transferir al cambio del día", "Banco X caja de ahorro USD"). */
+    paymentNote: text("payment_note"),
+    /** Cotizaciones de referencia del gasto: `{ USD: 1250 }` = 1 USD vale 1250 ARS (ARS es implícito = 1). Las edita el creador. */
+    rates: jsonb("rates").$type<Record<string, number>>().notNull().default({}),
     spentAt: ts("spent_at").notNull().defaultNow(),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
     check("shared_expenses_currency_format", sql`${t.currency} ${CURRENCY_FORMAT}`),
     check("shared_expenses_total_positive", sql`${t.totalAmount} > 0`),
+    check("shared_expenses_payment_currency_format", sql`${t.paymentCurrency} ${CURRENCY_FORMAT}`),
+    check("shared_expenses_payment_note_len", sql`${t.paymentNote} is null or length(${t.paymentNote}) <= 200`),
+    check("shared_expenses_rates_object", sql`jsonb_typeof(${t.rates}) = 'object'`),
     index("shared_expenses_creator_idx").on(t.creatorId, t.createdAt),
   ],
 );

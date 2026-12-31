@@ -14,7 +14,7 @@ import {
   shiftMonth,
   summarize,
 } from "@/domain";
-import { useBudgetProgress, useCategories, useCustomCurrencies, useExpenses } from "@/offline/hooks";
+import { useAllCategories, useBudgetProgress, useCustomCurrencies, useExpenses } from "@/offline/hooks";
 import { Sparkle } from "./art";
 import { BudgetBar } from "./BudgetBar";
 import { Donut } from "./charts";
@@ -23,7 +23,7 @@ import { ghostBtn } from "./ui";
 export function Dashboard() {
   const [month, setMonth] = useState(currentMonth);
   const expenses = useExpenses();
-  const categories = useCategories();
+  const categories = useAllCategories(); // incluye borradas: sus gastos históricos siguen en los gráficos
   const budgets = useBudgetProgress(month);
   useCustomCurrencies(); // nombres/banderas de monedas personalizadas
   const [by, setBy] = useState<"category" | "currency">("category");

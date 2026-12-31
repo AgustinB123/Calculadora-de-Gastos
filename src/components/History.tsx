@@ -16,7 +16,7 @@ import {
   type ExpenseFilters,
 } from "@/domain";
 import { getLocalDb } from "@/offline/db";
-import { useAllSubcategories, useCategories, useCustomCurrencies, useExpenses, useSubcategories } from "@/offline/hooks";
+import { useAllCategories, useAllSubcategories, useCategories, useCustomCurrencies, useExpenses, useSubcategories } from "@/offline/hooks";
 import { deleteExpense } from "@/offline/repo";
 import type { Expense } from "@/offline/types";
 import { CSV_BOM, downloadText, todayStamp } from "./download";
@@ -29,6 +29,7 @@ type FormFilters = { [K in keyof typeof EMPTY]: string };
 export function History() {
   const expenses = useExpenses();
   const categories = useCategories();
+  const everyCategory = useAllCategories(); // con las borradas: los gastos viejos conservan su etiqueta
   const allSubs = useAllSubcategories();
   useCustomCurrencies(); // re-renderiza al cambiar nombres/banderas de monedas
   const usedCurrencies = useMemo(() => [...new Set((expenses ?? []).map((e) => e.currency))].sort(), [expenses]);
@@ -36,13 +37,13 @@ export function History() {
   const [editing, setEditing] = useState<Expense | null>(null);
   const subOptions = useSubcategories(f.categoryId || null);
 
-  const colors = useMemo(() => new Map((categories ?? []).map((c) => [c.id, categoryColor(c)])), [categories]);
+  const colors = useMemo(() => new Map((everyCategory ?? []).map((c) => [c.id, categoryColor(c)])), [everyCategory]);
   const names = useMemo(
     () => ({
-      category: new Map((categories ?? []).map((c) => [c.id, c.name])),
+      category: new Map((everyCategory ?? []).map((c) => [c.id, c.name])),
       subcategory: new Map((allSubs ?? []).map((s) => [s.id, s.name])),
     }),
-    [categories, allSubs],
+    [everyCategory, allSubs],
   );
 
   const filters: ExpenseFilters = useMemo(

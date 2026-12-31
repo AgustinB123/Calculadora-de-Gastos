@@ -23,6 +23,8 @@ export interface PullReport {
   /** Cupo informado por el servidor. */
   quota?: Quota;
   detail?: string;
+  /** Otra pestaña ya estaba descargando: no se hizo nada acá. */
+  skipped?: boolean;
 }
 
 export interface PullOptions {
